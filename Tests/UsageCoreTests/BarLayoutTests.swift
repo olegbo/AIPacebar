@@ -14,7 +14,9 @@ import Testing
     @Test func titles() {
         #expect(BarLayout(providers: [.codex], stacked: false).title == "Codex")
         #expect(BarLayout(providers: [.claude, .codex], stacked: false).title == "Claude + Codex")
-        #expect(BarLayout(providers: [.claude, .codex], stacked: true).title == "Claude / Codex в одной пилюле")
+        let combined = BarLayout(providers: [.claude, .codex], stacked: true)
+        #expect(combined.title(language: .english) == "Claude / Codex in one pill")
+        #expect(combined.title(language: .russian) == "Claude / Codex в одной пилюле")
     }
 
     @Test func pillsGroupProviders() {

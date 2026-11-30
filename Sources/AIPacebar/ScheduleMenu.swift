@@ -1,7 +1,7 @@
 import AppKit
 import UsageCore
 
-/// "Рабочее время" submenu: start hour, end hour and working weekdays.
+/// Work hours submenu: start hour, end hour and working weekdays.
 @MainActor
 enum ScheduleMenu {
     final class HourChoice: NSObject {
@@ -15,28 +15,31 @@ enum ScheduleMenu {
     }
 
     /// Calendar weekday numbers in Monday-first order.
-    private static let days: [(weekday: Int, title: String)] = [
-        (2, "Понедельник"), (3, "Вторник"), (4, "Среда"), (5, "Четверг"),
-        (6, "Пятница"), (7, "Суббота"), (1, "Воскресенье"),
-    ]
+    private static let weekdays = [2, 3, 4, 5, 6, 7, 1]
 
     static func build(schedule: WorkSchedule, target: AnyObject, hourAction: Selector, dayAction: Selector) -> NSMenuItem {
+        let language = AppLanguage.current
         let submenu = NSMenu()
-        submenu.addItem(hours(title: "Начало", isStart: true, current: schedule.startMinute,
+        submenu.addItem(hours(title: language.text("Start", "Начало"), isStart: true, current: schedule.startMinute,
                               range: 0...23, target: target, action: hourAction))
-        submenu.addItem(hours(title: "Конец", isStart: false, current: schedule.endMinute,
+        submenu.addItem(hours(title: language.text("End", "Конец"), isStart: false, current: schedule.endMinute,
                               range: 1...24, target: target, action: hourAction))
         submenu.addItem(.separator())
-        for day in days {
-            let item = NSMenuItem(title: day.title, action: dayAction, keyEquivalent: "")
+        let formatter = DateFormatter()
+        formatter.locale = language.locale
+        formatter.calendar = Calendar(identifier: .gregorian)
+        for day in weekdays {
+            let title = formatter.weekdaySymbols[day - 1].capitalized(with: language.locale)
+            let item = NSMenuItem(title: title, action: dayAction, keyEquivalent: "")
             item.target = target
-            item.tag = day.weekday
-            item.state = schedule.workdays.contains(day.weekday) ? .on : .off
+            item.tag = day
+            item.state = schedule.workdays.contains(day) ? .on : .off
             submenu.addItem(item)
         }
 
-        let overnight = schedule.isOvernight ? " (ночная смена)" : ""
-        let title = "Рабочее время: \(clock(schedule.startMinute))–\(clock(schedule.endMinute))\(overnight)"
+        let overnight = schedule.isOvernight ? language.text(" (overnight)", " (ночная смена)") : ""
+        let label = language.text("Work hours", "Рабочее время")
+        let title = "\(label): \(clock(schedule.startMinute))–\(clock(schedule.endMinute))\(overnight)"
         let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         root.submenu = submenu
         return root

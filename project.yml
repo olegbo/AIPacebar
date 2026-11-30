@@ -1,6 +1,7 @@
 name: AIPacebar
 options:
   minimumXcodeGenVersion: 2.46.0
+  developmentLanguage: en
   deploymentTarget:
     macOS: "13.0"
 settings:
@@ -25,6 +26,8 @@ targets:
       - path: build/icons/Assets.xcassets
         buildPhase: resources
       - path: Assets/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Assets/Localization
         buildPhase: resources
       - path: Assets/claude-statusline-export
         buildPhase: resources

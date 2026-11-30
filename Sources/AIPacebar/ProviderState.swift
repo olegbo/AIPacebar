@@ -8,6 +8,7 @@ let log = Logger(subsystem: "dev.oleg.aipacebar", category: "app")
 @MainActor
 final class ProviderState {
     let client: UsageProvider
+    private let language = AppLanguage.current
     /// Called after every fetch so the pills showing this provider can redraw.
     var onChange: (() -> Void)?
 
@@ -40,7 +41,8 @@ final class ProviderState {
                 lastFetch = Date()
                 log.info("\(self.provider.rawValue, privacy: .public): \(window.utilization, privacy: .public)% used")
             } catch {
-                lastError = error.localizedDescription
+                lastError = (error as? UsageClientError)?.description(language: language)
+                    ?? language.text("Could not load provider data.", "Не удалось загрузить данные провайдера.")
                 log.error("\(self.provider.rawValue, privacy: .public) fetch failed: \(String(describing: error), privacy: .public)")
             }
             onChange?()
@@ -64,7 +66,7 @@ final class ProviderState {
 
     func tooltip(schedule: WorkSchedule) -> String {
         let name = provider.displayName
-        guard let progress = progress(schedule: schedule) else { return "\(name)\n\(lastError ?? "Загрузка…")" }
+        guard let progress = progress(schedule: schedule) else { return "\(name)\n\(lastError ?? loading)" }
         var text = "\(name)\n" + Formatting.tooltip(progress, calendar: .current)
         if let lastError { text += "\n⚠︎ \(lastError)" }
         return text
@@ -72,20 +74,26 @@ final class ProviderState {
 
     func accessibilityText(schedule: WorkSchedule) -> String {
         let name = provider.displayName
-        guard let progress = progress(schedule: schedule) else { return "Лимит \(name): \(lastError ?? "загрузка")" }
-        return "Лимит \(name): \(Formatting.percent(progress.utilization)), \(Formatting.days(progress.usedDays)) из 7 дней"
+        let label = language.text("\(name) limit", "Лимит \(name)")
+        guard let progress = progress(schedule: schedule) else { return "\(label): \(lastError ?? loading)" }
+        let percent = Formatting.percent(progress.utilization)
+        let days = Formatting.days(progress.usedDays)
+        return "\(label): " + language.text("\(percent), \(days) of 7 days", "\(percent), \(days) из 7 дней")
     }
 
     /// Lines for the menu.
     func detailLines(schedule: WorkSchedule) -> [String] {
         var lines = progress(schedule: schedule)
             .map { Formatting.tooltip($0, calendar: .current).components(separatedBy: "\n") }
-            ?? [lastError ?? "Загрузка…"]
+            ?? [lastError ?? loading]
         if let lastFetch, provider != .claude {
-            lines.append("Обновлено: \(Formatting.duration(Date().timeIntervalSince(lastFetch))) назад")
+            let elapsed = Formatting.duration(Date().timeIntervalSince(lastFetch))
+            lines.append(language.text("Updated: \(elapsed) ago", "Обновлено: \(elapsed) назад"))
         }
         return lines
     }
+
+    private var loading: String { language.text("Loading…", "Загрузка…") }
 
     private func progress(schedule: WorkSchedule) -> WeekProgress? {
         guard let weekly else { return nil }

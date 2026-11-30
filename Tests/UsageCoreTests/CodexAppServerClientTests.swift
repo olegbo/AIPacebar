@@ -114,7 +114,7 @@ import Testing
 
     @Test func refusesLoginURLFromUnexpectedHost() async throws {
         try await withEmbeddedHelper(loginHost: "example.com") { client in
-            await #expect(throws: UsageClientError.codex("некорректный адрес входа")) {
+            await #expect(throws: UsageClientError.codexInvalidLoginURL) {
                 try await client.signInWithDeviceCode { _ in
                     Issue.record("Unapproved login URL reached the UI")
                 }

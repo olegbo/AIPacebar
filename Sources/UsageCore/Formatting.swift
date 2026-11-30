@@ -15,40 +15,49 @@ public enum Formatting {
         "\(Int((fraction * 100).rounded()))%"
     }
 
-    /// "3д 4ч", "5ч 30м", "12м".
-    public static func duration(_ seconds: TimeInterval) -> String {
+    /// "3d 4h", "5h 30m", "12m" (English).
+    public static func duration(_ seconds: TimeInterval, language: AppLanguage = .current) -> String {
         let totalMinutes = Int(max(0, seconds) / 60)
         let d = totalMinutes / 1440, h = (totalMinutes % 1440) / 60, m = totalMinutes % 60
-        if d > 0 { return "\(d)д \(h)ч" }
-        if h > 0 { return m > 0 ? "\(h)ч \(m)м" : "\(h)ч" }
-        return "\(m)м"
+        let days = "\(d)" + language.text("d", "д")
+        let hours = "\(h)" + language.text("h", "ч")
+        let minutes = "\(m)" + language.text("m", "м")
+        if d > 0 { return "\(days) \(hours)" }
+        if h > 0 { return m > 0 ? "\(hours) \(minutes)" : hours }
+        return minutes
     }
 
-    public static func hours(_ seconds: TimeInterval) -> String {
-        days(seconds / 3600) + "ч"
+    public static func hours(_ seconds: TimeInterval, language: AppLanguage = .current) -> String {
+        days(seconds / 3600) + language.text("h", "ч")
     }
 
-    public static func tooltip(_ p: WeekProgress, calendar: Calendar) -> String {
+    public static func tooltip(_ p: WeekProgress, calendar: Calendar, language: AppLanguage = .current) -> String {
         let resetFormatter = DateFormatter()
+        resetFormatter.locale = language.locale
         resetFormatter.calendar = calendar
         resetFormatter.timeZone = calendar.timeZone
-        resetFormatter.locale = Locale(identifier: "ru_RU")
         resetFormatter.dateFormat = "EE d MMM, HH:mm"
 
         let verdict: String
         switch p.status {
-        case .underPace: verdict = "Идёте в рамках рабочего темпа"
-        case .slightlyOver: verdict = "Чуть быстрее рабочего темпа"
-        case .overPace: verdict = "Расход заметно опережает рабочее время"
+        case .underPace: verdict = language.text("On pace for your work schedule", "Идёте в рамках рабочего темпа")
+        case .slightlyOver: verdict = language.text("Slightly ahead of your work pace", "Чуть быстрее рабочего темпа")
+        case .overPace: verdict = language.text("Usage is well ahead of your work pace", "Расход заметно опережает рабочее время")
         }
 
+        let used = "\(percent(p.utilization)) (\(barTitle(usedDays: p.usedDays)))"
+        let elapsed = barTitle(usedDays: p.elapsedDays)
+        let worked = hours(p.workedSeconds, language: language)
+        let total = hours(p.totalWorkSeconds, language: language)
+        let pace = "(\(percent(p.workFraction)), \(barTitle(usedDays: p.paceDays)))"
+        let reset = resetFormatter.string(from: p.resetsAt)
+        let untilReset = duration(p.timeUntilReset, language: language)
         return [
-            "Лимит: \(percent(p.utilization)) (\(barTitle(usedDays: p.usedDays)))",
-            "Прошло недели: \(barTitle(usedDays: p.elapsedDays))",
-            "Рабочего времени: \(hours(p.workedSeconds)) из \(hours(p.totalWorkSeconds)) "
-                + "(\(percent(p.workFraction)), \(barTitle(usedDays: p.paceDays)))",
+            language.text("Limit used: \(used)", "Лимит: \(used)"),
+            language.text("Week elapsed: \(elapsed)", "Прошло недели: \(elapsed)"),
+            language.text("Work time: \(worked) of \(total) \(pace)", "Рабочего времени: \(worked) из \(total) \(pace)"),
             verdict,
-            "Сброс: \(resetFormatter.string(from: p.resetsAt)) (через \(duration(p.timeUntilReset)))",
+            language.text("Resets: \(reset) (in \(untilReset))", "Сброс: \(reset) (через \(untilReset))"),
         ].joined(separator: "\n")
     }
 }

@@ -37,12 +37,12 @@ public struct CodexUsageClient: UsageProvider {
             guard prompt.verificationUrl.scheme == "https", prompt.verificationUrl.host == "auth.openai.com",
                   prompt.verificationUrl.user == nil, prompt.verificationUrl.password == nil,
                   prompt.verificationUrl.port == nil else {
-                throw UsageClientError.codex("некорректный адрес входа")
+                throw UsageClientError.codexInvalidLoginURL
             }
             try await show(prompt)
             let completion = try await session.waitForNotification(method: "account/login/completed", loginID: prompt.loginId)
             guard try JSONDecoder().decode(LoginCompletion.self, from: completion).success else {
-                throw UsageClientError.codex("не удалось завершить вход")
+                throw UsageClientError.codexSignInFailed
             }
         }
     }
@@ -146,11 +146,11 @@ final class AppServerSession: @unchecked Sendable {
             guard let message = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   message["id"] as? Int == id else { continue }
             if let error = message["error"] as? [String: Any] {
-                throw UsageClientError.codex(error["message"] as? String ?? "ошибка app-server")
+                throw UsageClientError.codex(error["message"] as? String ?? AppLanguage.current.text("App server error", "Ошибка app-server"))
             }
             return try JSONSerialization.data(withJSONObject: message["result"] ?? [:])
         }
-        throw UsageClientError.codex("app-server завершился без ответа")
+        throw UsageClientError.codexNoResponse
     }
 
     func waitForNotification(method: String, loginID: String) async throws -> Data {
@@ -160,7 +160,7 @@ final class AppServerSession: @unchecked Sendable {
                   let params = message["params"] as? [String: Any], params["loginId"] as? String == loginID else { continue }
             return try JSONSerialization.data(withJSONObject: params)
         }
-        throw UsageClientError.codex("app-server завершился без ответа о входе")
+        throw UsageClientError.codexNoLoginResponse
     }
 
     func notify(method: String) throws {

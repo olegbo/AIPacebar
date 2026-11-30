@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let fetchInterval: TimeInterval = 5 * 60
     private static let redrawInterval: TimeInterval = 60
 
+    private let language = AppLanguage.current
     private let store = SettingsStore()
     private lazy var schedule = store.loadSchedule()
     /// Only providers visible in the bar are polled.
@@ -120,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         #if AIPACEBAR_APP_STORE
         if liveLayout != nil {
-            menu.addItem(NSMenuItem(title: "Демо · пример данных", action: nil, keyEquivalent: ""))
+            menu.addItem(NSMenuItem(title: language.text("Demo · sample data", "Демо · пример данных"), action: nil, keyEquivalent: ""))
             menu.addItem(.separator())
         }
         #endif
@@ -135,33 +136,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
 
         menu.addItem(.separator())
-        menu.addItem(item("Обновить", #selector(refreshClicked), key: "r"))
+        menu.addItem(item(language.text("Refresh", "Обновить"), #selector(refreshClicked), key: "r"))
         menu.addItem(ScheduleMenu.build(schedule: schedule, target: self,
                                         hourAction: #selector(hourClicked(_:)),
                                         dayAction: #selector(dayClicked(_:))))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Показывать в баре:", action: nil, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: language.text("Show in the menu bar:", "Показывать в баре:"), action: nil, keyEquivalent: ""))
         layoutOptionItems().forEach(menu.addItem)
         menu.addItem(.separator())
         #if AIPACEBAR_APP_STORE
         if liveLayout == nil {
-            menu.addItem(item("Подключить папку Claude…", #selector(selectClaudeFolder)))
+            menu.addItem(item(language.text("Choose Claude folder…", "Подключить папку Claude…"), #selector(selectClaudeFolder)))
             if codexAuthTask == nil {
-                menu.addItem(item("Войти в Codex…", #selector(signInToCodex)))
-                menu.addItem(item("Выйти из Codex", #selector(signOutOfCodex)))
+                menu.addItem(item(language.text("Sign in to Codex…", "Войти в Codex…"), #selector(signInToCodex)))
+                menu.addItem(item(language.text("Sign out of Codex", "Выйти из Codex"), #selector(signOutOfCodex)))
             } else {
-                menu.addItem(item("Отменить вход в Codex", #selector(cancelCodexSignIn)))
+                menu.addItem(item(language.text("Cancel Codex sign-in", "Отменить вход в Codex"), #selector(cancelCodexSignIn)))
             }
         }
-        menu.addItem(item(liveLayout == nil ? "Демо-режим" : "Выйти из демо", #selector(toggleDemo)))
-        menu.addItem(item("Окно подключения…", #selector(showWelcome)))
+        menu.addItem(item(liveLayout == nil ? language.text("Demo Mode", "Демо-режим") : language.text("Exit Demo Mode", "Выйти из демо"), #selector(toggleDemo)))
+        menu.addItem(item(language.text("Open Setup…", "Окно подключения…"), #selector(showWelcome)))
         menu.addItem(.separator())
         #endif
-        let login = item("Запускать при входе", #selector(toggleLoginItem))
+        let login = item(language.text("Launch at Login", "Запускать при входе"), #selector(toggleLoginItem))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(.separator())
-        menu.addItem(item("Выход", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
+        menu.addItem(item(language.text("Quit", "Выход"), #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
     }
 
     /// Radio choice of the bar layout; at least one pill always stays visible,
@@ -261,7 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 states.removeValue(forKey: .claude)?.cancel()
                 apply(chosen)
             } catch {
-                presentStoreError(error, title: "Не удалось подключить папку Claude")
+                presentStoreError(error, title: language.text("Could not connect the Claude folder", "Не удалось подключить папку Claude"))
             }
         }
     }
@@ -282,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 apply(chosen)
             } catch {
                 if !(error is CancellationError), !Task.isCancelled {
-                    presentStoreError(error, title: "Не удалось войти в Codex")
+                    presentStoreError(error, title: language.text("Could not sign in to Codex", "Не удалось войти в Codex"))
                 }
             }
         }
@@ -292,19 +293,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         try Task.checkCancellation()
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Вход в Codex"
-        alert.informativeText = "Откройте официальный сайт OpenAI, войдите в свой аккаунт и введите одноразовый код."
+        alert.messageText = language.text("Sign in to Codex", "Вход в Codex")
+        alert.informativeText = language.text("Open the official OpenAI website, sign in, and enter the one-time code.", "Откройте официальный сайт OpenAI, войдите в свой аккаунт и введите одноразовый код.")
         let code = NSTextField(labelWithString: prompt.userCode)
         code.font = .monospacedSystemFont(ofSize: 20, weight: .semibold)
         code.isSelectable = true
         alert.accessoryView = code
-        alert.addButton(withTitle: "Скопировать код и открыть сайт")
-        alert.addButton(withTitle: "Отмена")
+        alert.addButton(withTitle: language.text("Copy Code and Open Website", "Скопировать код и открыть сайт"))
+        alert.addButton(withTitle: language.text("Cancel", "Отмена"))
         guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(prompt.userCode, forType: .string)
         guard NSWorkspace.shared.open(prompt.verificationUrl) else {
-            throw UsageClientError.codex("не удалось открыть браузер")
+            throw UsageClientError.codexBrowserFailed
         }
     }
 
@@ -321,7 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 apply(layout)
             } catch {
                 if !(error is CancellationError), !Task.isCancelled {
-                    presentStoreError(error, title: "Не удалось выйти из Codex")
+                    presentStoreError(error, title: language.text("Could not sign out of Codex", "Не удалось выйти из Codex"))
                 }
             }
         }
@@ -346,8 +347,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func presentStoreError(_ error: Error, title: String) {
         NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert(error: error)
+        let alert = NSAlert()
         alert.messageText = title
+        alert.informativeText = (error as? UsageClientError)?.description(language: language)
+            ?? language.text("Try again or check the selected source.", "Повторите попытку или проверьте выбранный источник.")
+        alert.addButton(withTitle: "OK")
         alert.runModal()
     }
     #endif
@@ -361,8 +365,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } catch {
             log.error("login item toggle failed: \(String(describing: error), privacy: .public)")
-            let alert = NSAlert(error: error)
-            alert.messageText = "Не удалось изменить автозапуск"
+            let alert = NSAlert()
+            alert.messageText = language.text("Could not change launch at login", "Не удалось изменить автозапуск")
+            alert.informativeText = language.text("You can manage login items in System Settings.",
+                                                "Управлять автозапуском можно в Системных настройках.")
+            alert.addButton(withTitle: "OK")
             alert.runModal()
         }
     }

@@ -6,10 +6,11 @@ enum StoreAccess {
     private static let bookmarkKey = "claude.snapshotFolder.bookmark"
 
     @MainActor static func selectClaudeFolder() throws -> Bool {
+        let language = AppLanguage.current
         let panel = NSOpenPanel()
-        panel.title = "Папка снимка Claude"
-        panel.message = "Выберите папку AIPacebar, куда status line Claude Code сохраняет claude-weekly.json."
-        panel.prompt = "Подключить"
+        panel.title = language.text("Claude Snapshot Folder", "Папка снимка Claude")
+        panel.message = language.text("Choose the AIPacebar folder where the Claude Code status line saves claude-weekly.json.", "Выберите папку AIPacebar, куда status line Claude Code сохраняет claude-weekly.json.")
+        panel.prompt = language.text("Connect", "Подключить")
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false

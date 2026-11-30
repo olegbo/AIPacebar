@@ -1,5 +1,6 @@
 #if AIPACEBAR_APP_STORE
 import AppKit
+import UsageCore
 
 @MainActor
 final class StoreWelcomeView: NSView {
@@ -13,19 +14,20 @@ final class StoreWelcomeView: NSView {
         }
     }
 
-    init(icon: NSImage, target: AnyObject, demo: Selector, codex: Selector, claude: Selector) {
-        codexButton = NSButton(title: "Войти в Codex…", target: target, action: codex)
-        claudeButton = NSButton(title: "Подключить Claude…", target: target, action: claude)
+    init(icon: NSImage, target: AnyObject, demo: Selector, codex: Selector, claude: Selector,
+         language: AppLanguage = .current) {
+        codexButton = NSButton(title: language.text("Sign in to Codex…", "Войти в Codex…"), target: target, action: codex)
+        claudeButton = NSButton(title: language.text("Connect Claude…", "Подключить Claude…"), target: target, action: claude)
         super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 400))
         appearance = NSAppearance(named: .aqua)
 
         let image = NSImageView(image: icon)
         image.imageScaling = .scaleProportionallyUpOrDown
         let name = label("AIPacebar", size: 32, weight: .bold)
-        let tagline = label("Недельные лимиты в строке меню", size: 15, color: .secondaryLabelColor)
-        let card = StoreExampleCard(frame: .zero)
-        let description = label("Откройте демо без входа или подключите свой источник.", size: 14)
-        let demoButton = NSButton(title: "Открыть демо", target: target, action: demo)
+        let tagline = label(language.text("Weekly limits in the menu bar", "Недельные лимиты в строке меню"), size: 15, color: .secondaryLabelColor)
+        let card = StoreExampleCard(language: language)
+        let description = label(language.text("Try the demo without signing in, or connect a provider.", "Откройте демо без входа или подключите свой источник."), size: 14)
+        let demoButton = NSButton(title: language.text("Open Demo", "Открыть демо"), target: target, action: demo)
         demoButton.keyEquivalent = "\r"
         let actions = NSStackView(views: [demoButton, codexButton, claudeButton])
         actions.orientation = .horizontal
@@ -73,6 +75,16 @@ final class StoreWelcomeView: NSView {
 
 @MainActor
 private final class StoreExampleCard: NSView {
+    private let language: AppLanguage
+
+    init(language: AppLanguage) {
+        self.language = language
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -82,10 +94,10 @@ private final class StoreExampleCard: NSView {
         NSColor(calibratedWhite: 0.88, alpha: 1).setStroke()
         plate.stroke()
 
-        text("ПРИМЕР · НЕДЕЛЬНЫЙ ЛИМИТ", x: 22, y: 18, size: 11, weight: .semibold, color: .secondaryLabelColor)
+        text(language.text("EXAMPLE · WEEKLY LIMIT", "ПРИМЕР · НЕДЕЛЬНЫЙ ЛИМИТ"), x: 22, y: 18, size: 11, weight: .semibold, color: .secondaryLabelColor)
         row("Claude", fraction: 0.67, overPace: true, y: 51)
         row("Codex", fraction: 0.31, overPace: false, y: 95)
-        text("Белая отметка показывает, сколько рабочего времени прошло.", x: 22, y: 142,
+        text(language.text("The white marker shows how much work time has passed.", "Белая отметка показывает, сколько рабочего времени прошло."), x: 22, y: 142,
              size: 13, weight: .regular, color: .secondaryLabelColor)
     }
 

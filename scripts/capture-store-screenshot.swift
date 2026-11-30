@@ -1,16 +1,19 @@
 import AppKit
+import UsageCore
 
 @main @MainActor
 struct CaptureStoreScreenshot {
     static func main() throws {
-        guard CommandLine.arguments.count == 3,
-              let icon = NSImage(contentsOfFile: CommandLine.arguments[1]) else {
+        guard CommandLine.arguments.count == 4,
+              let icon = NSImage(contentsOfFile: CommandLine.arguments[1]),
+              let language = AppLanguage(rawValue: CommandLine.arguments[3]) else {
             throw CocoaError(.fileReadNoSuchFile)
         }
         _ = NSApplication.shared
         let actions = PreviewActions()
         let view = StoreWelcomeView(icon: icon, target: actions, demo: #selector(PreviewActions.noop),
-                                    codex: #selector(PreviewActions.noop), claude: #selector(PreviewActions.noop))
+                                    codex: #selector(PreviewActions.noop), claude: #selector(PreviewActions.noop),
+                                    language: language)
         let window = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: true)
         window.contentView = view
         view.layoutSubtreeIfNeeded()
