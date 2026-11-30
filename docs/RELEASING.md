@@ -37,7 +37,7 @@ APPLE_TEAM_ID=XCM3V46RCT ./scripts/export-store.sh
 Перед отправкой:
 
 1. Создать запись macOS в App Store Connect для Bundle ID `dev.oleg.aipacebar` и загрузить сборку через Xcode Organizer. Выбрать подходящую сборку на странице версии.
-2. Заполнить [карточку и инструкции для ревьюера](APP_STORE.md), URL приватности и поддержки, возрастную анкету и сведения об экспортном соответствии. Загрузить минимум один реальный скриншот macOS разрешённого размера. [Требования Apple к скриншотам](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/#mac).
+2. Заполнить [карточку и инструкции для ревьюера](APP_STORE.md), URL приватности и поддержки, возрастную анкету и сведения об экспортном соответствии. Загрузить [снимок окна подключения](AppStore-onboarding.jpg) размером 1280 × 800. Для пересъёмки запустить `./scripts/capture-store-screenshot.sh docs/AppStore-onboarding.jpg`. [Требования Apple к скриншотам](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/#mac).
 3. Проверить подписанный пакет на чистом Mac: индикатор, демо, вход и выход Codex, а также обновление снимка Claude после выбора папки и перезапуска. Только потом отправлять версию на ревью.
 
 [Требования App Sandbox](https://developer.apple.com/documentation/security/app-sandbox) · [Импорт пользовательских файлов](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox) · [Подпись вложенного helper](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app).

@@ -31,6 +31,8 @@
 printf '%s' "$input" | /Applications/AIPacebar.app/Contents/Resources/claude-statusline-export
 ```
 
+В версии Mac App Store после первого экспорта выберите «Подключить Claude…» и укажите папку `~/Library/Application Support/AIPacebar`. Достаточно разрешения на чтение.
+
 Claude Code обновляет снимок во время работы, начиная с первого ответа в сессии, для поддерживаемых подписок (Pro, Max и Ultra). Выберите Claude в меню AIPacebar и нажмите «Обновить». Приложение не запускает Claude Code ради опроса и не показывает выдуманный ноль после сброса, пока нового снимка нет.
 
 **Codex.** Приложение запускает `codex app-server` и вызывает метод `account/rateLimits/read` по JSON-RPC через stdio. Из этого же источника берёт данные `/status` в самом CLI. Вход выполняет Codex (`codex login`), его токены приложение не читает. Протокол помечен в Codex как экспериментальный. Бинарник ищется в `/opt/homebrew/bin`, `/usr/local/bin`, `~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, а потом через `zsh -lc 'command -v codex'`.

@@ -8,6 +8,7 @@
 - SKU: **aipacebar-macos**
 - Support: <https://github.com/olegbo/AIPacebar/issues>
 - Privacy policy: <https://github.com/olegbo/AIPacebar/blob/main/docs/PRIVACY.md>
+- Screenshot: [AppStore-onboarding.jpg](AppStore-onboarding.jpg) (1280 × 800, in-app setup window with sample data)
 - Keywords (RU): `лимит,меню,неделя,расход,прогресс,рабочее время`
 
 ## Описание
@@ -20,7 +21,7 @@ AIPacebar — независимая утилита и не связана с An
 
 ## Review notes
 
-AIPacebar is a menu-bar utility. It does not open a main window by default. After launch, click the AIPacebar pill in the macOS menu bar. Choose **Демо-режим** (Demo Mode) to display two sample weekly limits, without an account or an external executable. The values are labelled as sample data. Choose **Выйти из демо** to return to live mode.
+AIPacebar is a menu-bar utility. On first launch, the setup window opens. Click **Открыть демо** (Open Demo) to display two sample weekly limits without an account or an external executable. You can also select **Демо-режим** (Demo Mode) by clicking the AIPacebar pill in the macOS menu bar. The values are labelled as sample data. Choose **Выйти из демо** to return to live mode.
 
 For live Codex usage, choose **Войти в Codex…** (Sign in to Codex) and complete the OpenAI device authorization flow for your own account. The app bundles an OpenAI Codex app-server under its upstream license. It launches only that helper, signed to inherit App Sandbox, and does not invoke the installed Codex CLI.
 

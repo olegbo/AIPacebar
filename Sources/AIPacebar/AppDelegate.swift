@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #if AIPACEBAR_APP_STORE
     private var codexAuthTask: Task<Void, Never>?
     private var liveLayout: BarLayout?
+    private var welcomeWindow: NSWindow?
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -37,6 +38,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ) { [weak self] _ in
             Task { @MainActor in self?.refreshAll() }
         }
+        #if AIPACEBAR_APP_STORE
+        if !UserDefaults.standard.bool(forKey: "store.welcomeShown") {
+            UserDefaults.standard.set(true, forKey: "store.welcomeShown")
+            showWelcome()
+        }
+        #endif
     }
 
     private static func defaultLayout() -> BarLayout {
@@ -147,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         menu.addItem(item(liveLayout == nil ? "Демо-режим" : "Выйти из демо", #selector(toggleDemo)))
+        menu.addItem(item("Окно подключения…", #selector(showWelcome)))
         menu.addItem(.separator())
         #endif
         let login = item("Запускать при входе", #selector(toggleLoginItem))
@@ -206,6 +214,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     #if AIPACEBAR_APP_STORE
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showWelcome()
+        return true
+    }
+
+    @objc private func showWelcome() {
+        if welcomeWindow == nil {
+            let view = StoreWelcomeView(icon: NSApp.applicationIconImage, target: self,
+                                        demo: #selector(openWelcomeDemo), codex: #selector(welcomeCodex),
+                                        claude: #selector(welcomeClaude))
+            let window = NSWindow(contentRect: view.bounds, styleMask: [.titled, .closable],
+                                  backing: .buffered, defer: false)
+            window.title = "AIPacebar"
+            window.isReleasedWhenClosed = false
+            window.contentView = view
+            window.center()
+            welcomeWindow = window
+        }
+        (welcomeWindow?.contentView as? StoreWelcomeView)?.allowsConnection = liveLayout == nil
+        NSApp.activate(ignoringOtherApps: true)
+        welcomeWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func openWelcomeDemo() {
+        welcomeWindow?.orderOut(nil)
+        if liveLayout == nil { toggleDemo() }
+    }
+
+    @objc private func welcomeCodex() {
+        welcomeWindow?.orderOut(nil)
+        if liveLayout == nil { signInToCodex() }
+    }
+
+    @objc private func welcomeClaude() {
+        welcomeWindow?.orderOut(nil)
+        if liveLayout == nil { selectClaudeFolder() }
+    }
+
     @objc private func selectClaudeFolder() {
         Task { @MainActor in
             do {
