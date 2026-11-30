@@ -1,0 +1,30 @@
+import Testing
+@testable import UsageCore
+
+@Suite struct BarLayoutTests {
+    @Test func offersEachProviderBothSeparateAndStacked() {
+        #expect(BarLayout.options == [
+            BarLayout(providers: [.claude], stacked: false),
+            BarLayout(providers: [.codex], stacked: false),
+            BarLayout(providers: [.claude, .codex], stacked: false),
+            BarLayout(providers: [.claude, .codex], stacked: true),
+        ])
+    }
+
+    @Test func titles() {
+        #expect(BarLayout(providers: [.codex], stacked: false).title == "Codex")
+        #expect(BarLayout(providers: [.claude, .codex], stacked: false).title == "Claude + Codex")
+        #expect(BarLayout(providers: [.claude, .codex], stacked: true).title == "Claude / Codex в одной пилюле")
+    }
+
+    @Test func pillsGroupProviders() {
+        #expect(BarLayout(providers: [.claude, .codex], stacked: false).pills == [[.claude], [.codex]])
+        #expect(BarLayout(providers: [.claude, .codex], stacked: true).pills == [[.claude, .codex]])
+    }
+
+    @Test func providersKeepMenuBarOrderAndStackingNeedsTwo() {
+        let layout = BarLayout(providers: [.codex, .claude], stacked: true)
+        #expect(layout.providers == [.claude, .codex])
+        #expect(BarLayout(providers: [.codex], stacked: true).stacked == false)
+    }
+}

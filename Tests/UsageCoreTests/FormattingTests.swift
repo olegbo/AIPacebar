@@ -1,0 +1,27 @@
+import Foundation
+import Testing
+@testable import UsageCore
+
+@Suite struct FormattingTests {
+    @Test func barTitleUsesOneDecimal() {
+        #expect(Formatting.barTitle(usedDays: 2.04) == "2/7")
+        #expect(Formatting.barTitle(usedDays: 2.46) == "2.5/7")
+        #expect(Formatting.barTitle(usedDays: 7) == "7/7")
+    }
+
+    @Test func durationIsHumanReadable() {
+        #expect(Formatting.duration(3 * 86400 + 4 * 3600 + 60) == "3д 4ч")
+        #expect(Formatting.duration(5 * 3600 + 30 * 60) == "5ч 30м")
+        #expect(Formatting.duration(59) == "0м")
+    }
+
+    @Test func tooltipMentionsUsageAndWorkPace() {
+        let schedule = WorkSchedule(startMinute: 600, endMinute: 1140, workdays: [2, 3, 4, 5, 6])
+        let p = WeekProgress(utilization: 0.3, resetsAt: date(30, 0).addingTimeInterval(7 * 86400),
+                             now: date(31, 19), schedule: schedule, calendar: utc)
+        let text = Formatting.tooltip(p, calendar: utc)
+        #expect(text.contains("Лимит: 30% (2.1/7)"))
+        #expect(text.contains("Рабочего времени: 18ч из 45ч (40%, 2.8/7)"))
+        #expect(text.contains("Прошло недели: 1.8/7"))
+    }
+}

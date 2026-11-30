@@ -1,0 +1,70 @@
+name: AIPacebar
+options:
+  minimumXcodeGenVersion: 2.46.0
+  deploymentTarget:
+    macOS: "13.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "13.0"
+    ONLY_ACTIVE_ARCH: NO
+targets:
+  UsageCore:
+    type: library.static
+    platform: macOS
+    sources: [Sources/UsageCore]
+    settings:
+      base:
+        SKIP_INSTALL: YES
+        CODE_SIGNING_ALLOWED: NO
+  AIPacebar:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/AIPacebar
+      - path: build/icons/Assets.xcassets
+        buildPhase: resources
+      - path: Assets/PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: Assets/claude-statusline-export
+        buildPhase: resources
+      - path: build/store-helper/Codex-LICENSE.txt
+        buildPhase: resources
+      - path: build/store-helper/Codex-NOTICE.txt
+        buildPhase: resources
+    dependencies:
+      - target: UsageCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.oleg.aipacebar
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: AIPacebar
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        INFOPLIST_KEY_LSUIElement: YES
+        INFOPLIST_KEY_NSHumanReadableCopyright: Copyright © 2026 Oleg Bogumirskiy
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) AIPACEBAR_APP_STORE"
+        CODE_SIGN_ENTITLEMENTS: Store/AIPacebar.entitlements
+        ENABLE_HARDENED_RUNTIME: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        SKIP_INSTALL: NO
+    postBuildScripts:
+      - name: Embed signed Codex app-server
+        script: |
+          "${SRCROOT}/scripts/embed-store-helper.sh"
+        inputFiles:
+          - $(SRCROOT)/build/store-helper/codex-app-server
+          - $(SRCROOT)/Store/CodexHelper.entitlements
+          - $(SRCROOT)/scripts/embed-store-helper.sh
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(EXECUTABLE_FOLDER_PATH)/codex-app-server
+        basedOnDependencyAnalysis: false
+schemes:
+  AIPacebar:
+    build:
+      targets:
+        AIPacebar: all
+    archive:
+      config: Release

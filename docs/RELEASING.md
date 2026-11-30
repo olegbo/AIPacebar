@@ -1,0 +1,45 @@
+# Выпуск AIPacebar
+
+## GitHub
+
+GitHub-сборка поддерживает Codex через локальный CLI и Claude через [официальную status line Claude Code](https://code.claude.com/docs/en/statusline#rate-limit-fields). Данные входа обоих провайдеров остаются у их собственных клиентов.
+
+1. Исходники проекта публикуются под MIT в [olegbo/AIPacebar](https://github.com/olegbo/AIPacebar). Не добавлять `.claude/`, локальные сборки или сертификаты.
+2. Запустить `swift test`. GitHub Actions повторит тесты и загрузит универсальное превью как артефакт CI. Workflow не публикует релизы.
+3. Для локального превью запустить `./scripts/package-release.sh`. ZIP и SHA-256 появляются в `build/release/`. Превью без нотарификации не является готовым публичным установочным файлом.
+4. Для публичного ZIP использовать сертификат **Developer ID Application** своего аккаунта и настроенный профиль `notarytool`. Скрипт подписывает приложение, ждёт нотарификации, прикрепляет и проверяет билет, затем пакует ZIP. Не добавлять ключи в репозиторий.
+
+```bash
+APP_VERSION=1.0 APP_BUILD_NUMBER=1 \
+APP_SIGN_IDENTITY='Developer ID Application: …' \
+NOTARY_PROFILE='…' ./scripts/package-release.sh --notarize
+```
+
+5. Проверить скачанный ZIP на чистом Mac, включая Gatekeeper, первый запуск в меню-баре, работу с авторизованным Codex и экспортом Claude, ошибки без CLI и без снимка, сброс и автозапуск. Проверить обе архитектуры. Опубликовать проверенный ZIP и SHA-256 через GitHub Releases. У сборок без Developer ID и нотарификации оставлять пометку pre-release. [Нотарификация macOS](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution/).
+
+Черновик примечаний к выпуску:
+
+> AIPacebar показывает недельные лимиты Claude и Codex и сравнивает расход с вашим рабочим временем. Для Claude требуется подключить экспорт status line, для Codex — установить CLI и войти в него. macOS 13+, Apple silicon и Intel.
+
+## Mac App Store
+
+Store-версия собирается отдельной схемой Xcode. Она включает App Sandbox, читает снимок Claude из выбранной пользователем папки и запускает встроенный подписанный Codex app-server. Для Codex нужен отдельный вход в этой версии приложения. Используется собственный каталог helper-процесса внутри контейнера. Установленный в системе CLI не нужен. Для проверки без аккаунта есть явный «Демо-режим».
+
+```bash
+brew install xcodegen
+./scripts/archive-store.sh                     # локальный архив с ad-hoc подписью
+APPLE_TEAM_ID=XCM3V46RCT ./scripts/archive-store.sh
+APPLE_TEAM_ID=XCM3V46RCT ./scripts/export-store.sh
+```
+
+Последние команды требуют входа в Xcode и доступа к личной Apple Developer Team. Для экспорта Xcode использует профиль Mac App Store, Apple Distribution и Mac Installer Distribution. Скрипты не отправляют приложение в Apple. Ожидаемые результаты — `build/AIPacebar.xcarchive` и `build/store-export/AIPacebar.pkg`.
+
+Перед отправкой:
+
+1. Создать запись macOS в App Store Connect для Bundle ID `dev.oleg.aipacebar` и загрузить сборку через Xcode Organizer. Выбрать подходящую сборку на странице версии.
+2. Заполнить [карточку и инструкции для ревьюера](APP_STORE.md), URL приватности и поддержки, возрастную анкету и сведения об экспортном соответствии. Загрузить минимум один реальный скриншот macOS разрешённого размера. [Требования Apple к скриншотам](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/#mac).
+3. Проверить подписанный пакет на чистом Mac: индикатор, демо, вход и выход Codex, а также обновление снимка Claude после выбора папки и перезапуска. Только потом отправлять версию на ревью.
+
+[Требования App Sandbox](https://developer.apple.com/documentation/security/app-sandbox) · [Импорт пользовательских файлов](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox) · [Подпись вложенного helper](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app).
+
+Codex app-server входит только в Store-сборку. Скрипт подготовки проверяет SHA-256 официальных архивов, а пакет включает файлы лицензии и уведомлений Codex. MIT распространяется на собственный код AIPacebar, не на Codex. [Релиз Codex](https://github.com/openai/codex/releases/tag/rust-v0.172.0).

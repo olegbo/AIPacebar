@@ -1,0 +1,27 @@
+#!/usr/bin/osascript -l JavaScript
+ObjC.import('Foundation');
+
+function run(args) {
+    const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile;
+    let week;
+    try {
+        const input = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)));
+        week = input.rate_limits && input.rate_limits.seven_day;
+    } catch (_) {
+        return;
+    }
+    if (!week || !Number.isFinite(week.used_percentage) || week.used_percentage < 0 ||
+        week.used_percentage > 100 || !Number.isFinite(week.resets_at) ||
+        week.resets_at <= Date.now() / 1000) return;
+
+    const directory = args[0] || ObjC.unwrap($.NSHomeDirectory()) + '/Library/Application Support/AIPacebar';
+    const error = Ref();
+    if (!$.NSFileManager.defaultManager.createDirectoryAtPathWithIntermediateDirectoriesAttributesError(
+        $(directory), true, $(), error)) throw Error('Unable to create AIPacebar snapshot directory');
+
+    const snapshot = JSON.stringify({used_percentage: week.used_percentage, resets_at: week.resets_at});
+    if (!$(snapshot).writeToFileAtomicallyEncodingError(
+        $(directory + '/claude-weekly.json'), true, $.NSUTF8StringEncoding, error)) {
+        throw Error('Unable to write AIPacebar snapshot');
+    }
+}

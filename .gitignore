@@ -1,0 +1,12 @@
+.build/
+build/
+*.app
+.DS_Store
+.claude/
+.env
+.env.*
+*.p12
+*.p8
+*.provisionprofile
+*.mobileprovision
+/AIPacebar.xcodeproj/

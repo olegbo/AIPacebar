@@ -1,0 +1,332 @@
+import AppKit
+import ServiceManagement
+import UsageCore
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private static let fetchInterval: TimeInterval = 5 * 60
+    private static let redrawInterval: TimeInterval = 60
+
+    private let store = SettingsStore()
+    private lazy var schedule = store.loadSchedule()
+    /// Only providers visible in the bar are polled.
+    private var states: [ProviderID: ProviderState] = [:]
+    private var pills: [PillItem] = []
+    private var layout = BarLayout(providers: [.claude], stacked: false)
+    private var timers: [Timer] = []
+    #if AIPACEBAR_APP_STORE
+    private var codexAuthTask: Task<Void, Never>?
+    private var liveLayout: BarLayout?
+    #endif
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        apply(store.loadLayout() ?? Self.defaultLayout())
+
+        // Common modes keep the timers firing while a menu is open.
+        timers = [
+            Timer(timeInterval: Self.fetchInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.refreshAll() }
+            },
+            Timer(timeInterval: Self.redrawInterval, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.tick() }
+            },
+        ]
+        timers.forEach { RunLoop.main.add($0, forMode: .common) }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.refreshAll() }
+        }
+    }
+
+    private static func defaultLayout() -> BarLayout {
+        #if AIPACEBAR_APP_STORE
+        return BarLayout(providers: [.codex], stacked: false)
+        #else
+        let hasCodex = CodexLocator().locate() != nil
+        let hasClaudeSnapshot = FileManager.default.isReadableFile(atPath: ClaudeUsageClient.defaultSnapshotURL.path)
+        var providers: Set<ProviderID> = hasCodex ? [.codex] : [.claude]
+        if hasClaudeSnapshot { providers.insert(.claude) }
+        return BarLayout(providers: providers, stacked: false)
+        #endif
+    }
+
+    private func client(for provider: ProviderID) -> UsageProvider {
+        #if AIPACEBAR_APP_STORE
+        if liveLayout != nil { return DemoUsageProvider(provider: provider) }
+        switch provider {
+        case .claude: return ClaudeUsageClient(readSnapshot: { try StoreAccess.readClaudeSnapshot() })
+        case .codex: return StoreAccess.codexClient
+        }
+        #else
+        switch provider {
+        case .claude: return ClaudeUsageClient()
+        case .codex: return CodexUsageClient()
+        }
+        #endif
+    }
+
+    /// Recreates the pills so they keep the provider order: status items are laid out
+    /// right to left, hence the reversed insertion. Data of providers that stay visible is kept.
+    private func apply(_ newLayout: BarLayout) {
+        layout = newLayout
+        for (provider, state) in states where !newLayout.providers.contains(provider) {
+            state.cancel()
+            states[provider] = nil
+        }
+        for provider in newLayout.providers where states[provider] == nil {
+            let state = ProviderState(client: client(for: provider))
+            state.onChange = { [weak self] in self?.redrawAll() }
+            states[provider] = state
+            state.refresh()
+        }
+
+        pills.forEach { $0.remove() }
+        pills = newLayout.pills.reversed().map { providers in
+            let menu = NSMenu()
+            menu.delegate = self
+            return PillItem(providers: providers, menu: menu)
+        }
+        redrawAll()
+    }
+
+    private func refreshAll() {
+        states.values.forEach { $0.refresh() }
+    }
+
+    private func tick() {
+        states.values.forEach { $0.refreshIfExpired(minInterval: Self.redrawInterval) }
+        redrawAll()
+    }
+
+    private func redrawAll() {
+        for pill in pills {
+            pill.redraw(states: pill.providers.compactMap { states[$0] }, schedule: schedule)
+        }
+    }
+
+    // MARK: - Menu
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let pill = pills.first(where: { $0.statusItem.menu === menu }) else { return }
+
+        #if AIPACEBAR_APP_STORE
+        if liveLayout != nil {
+            menu.addItem(NSMenuItem(title: "Демо · пример данных", action: nil, keyEquivalent: ""))
+            menu.addItem(.separator())
+        }
+        #endif
+
+        for (index, state) in pill.providers.compactMap({ states[$0] }).enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
+            let name = state.provider.displayName
+            let header = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            header.attributedTitle = NSAttributedString(string: name, attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
+            menu.addItem(header)
+            state.detailLines(schedule: schedule).forEach { menu.addItem(NSMenuItem(title: $0, action: nil, keyEquivalent: "")) }
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item("Обновить", #selector(refreshClicked), key: "r"))
+        menu.addItem(ScheduleMenu.build(schedule: schedule, target: self,
+                                        hourAction: #selector(hourClicked(_:)),
+                                        dayAction: #selector(dayClicked(_:))))
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Показывать в баре:", action: nil, keyEquivalent: ""))
+        layoutOptionItems().forEach(menu.addItem)
+        menu.addItem(.separator())
+        #if AIPACEBAR_APP_STORE
+        if liveLayout == nil {
+            menu.addItem(item("Подключить папку Claude…", #selector(selectClaudeFolder)))
+            if codexAuthTask == nil {
+                menu.addItem(item("Войти в Codex…", #selector(signInToCodex)))
+                menu.addItem(item("Выйти из Codex", #selector(signOutOfCodex)))
+            } else {
+                menu.addItem(item("Отменить вход в Codex", #selector(cancelCodexSignIn)))
+            }
+        }
+        menu.addItem(item(liveLayout == nil ? "Демо-режим" : "Выйти из демо", #selector(toggleDemo)))
+        menu.addItem(.separator())
+        #endif
+        let login = item("Запускать при входе", #selector(toggleLoginItem))
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(login)
+        menu.addItem(.separator())
+        menu.addItem(item("Выход", #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
+    }
+
+    /// Radio choice of the bar layout; at least one pill always stays visible,
+    /// since it is the only way into this menu.
+    private func layoutOptionItems() -> [NSMenuItem] {
+        BarLayout.options.enumerated().map { index, option in
+            let entry = item("    " + option.title, #selector(layoutClicked(_:)))
+            entry.tag = index
+            entry.state = option == layout ? .on : .off
+            return entry
+        }
+    }
+
+    private func item(_ title: String, _ action: Selector, key: String = "", target: AnyObject? = nil) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = target ?? self
+        return item
+    }
+
+    @objc private func refreshClicked() { refreshAll() }
+
+    @objc private func layoutClicked(_ sender: NSMenuItem) {
+        let options = BarLayout.options
+        guard options.indices.contains(sender.tag), options[sender.tag] != layout else { return }
+        let chosen = options[sender.tag]
+        #if AIPACEBAR_APP_STORE
+        if liveLayout == nil { store.saveLayout(chosen) }
+        #else
+        store.saveLayout(chosen)
+        #endif
+        // The click comes from a pill that may be removed; let its menu finish closing first.
+        DispatchQueue.main.async { self.apply(chosen) }
+    }
+
+    @objc private func hourClicked(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? ScheduleMenu.HourChoice else { return }
+        schedule = choice.isStart ? schedule.replacing(startMinute: choice.minute)
+                                  : schedule.replacing(endMinute: choice.minute)
+        scheduleChanged()
+    }
+
+    @objc private func dayClicked(_ sender: NSMenuItem) {
+        schedule = schedule.togglingWorkday(sender.tag)
+        scheduleChanged()
+    }
+
+    private func scheduleChanged() {
+        store.saveSchedule(schedule)
+        redrawAll()
+    }
+
+    #if AIPACEBAR_APP_STORE
+    @objc private func selectClaudeFolder() {
+        Task { @MainActor in
+            do {
+                guard try StoreAccess.selectClaudeFolder() else { return }
+                let chosen = BarLayout(providers: Set(layout.providers + [.claude]), stacked: layout.stacked)
+                store.saveLayout(chosen)
+                states.removeValue(forKey: .claude)?.cancel()
+                apply(chosen)
+            } catch {
+                presentStoreError(error, title: "Не удалось подключить папку Claude")
+            }
+        }
+    }
+
+    @objc private func signInToCodex() {
+        guard codexAuthTask == nil else { return }
+        codexAuthTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { codexAuthTask = nil }
+            do {
+                try await StoreAccess.codexClient.signInWithDeviceCode { [weak self] prompt in
+                    guard let self else { throw CancellationError() }
+                    try await self.showCodexCode(prompt)
+                }
+                let chosen = BarLayout(providers: Set(layout.providers + [.codex]), stacked: layout.stacked)
+                store.saveLayout(chosen)
+                states.removeValue(forKey: .codex)?.cancel()
+                apply(chosen)
+            } catch {
+                if !(error is CancellationError), !Task.isCancelled {
+                    presentStoreError(error, title: "Не удалось войти в Codex")
+                }
+            }
+        }
+    }
+
+    private func showCodexCode(_ prompt: CodexDevicePrompt) throws {
+        try Task.checkCancellation()
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Вход в Codex"
+        alert.informativeText = "Откройте официальный сайт OpenAI, войдите в свой аккаунт и введите одноразовый код."
+        let code = NSTextField(labelWithString: prompt.userCode)
+        code.font = .monospacedSystemFont(ofSize: 20, weight: .semibold)
+        code.isSelectable = true
+        alert.accessoryView = code
+        alert.addButton(withTitle: "Скопировать код и открыть сайт")
+        alert.addButton(withTitle: "Отмена")
+        guard alert.runModal() == .alertFirstButtonReturn else { throw CancellationError() }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(prompt.userCode, forType: .string)
+        guard NSWorkspace.shared.open(prompt.verificationUrl) else {
+            throw UsageClientError.codex("не удалось открыть браузер")
+        }
+    }
+
+    @objc private func cancelCodexSignIn() { codexAuthTask?.cancel() }
+
+    @objc private func signOutOfCodex() {
+        guard codexAuthTask == nil else { return }
+        codexAuthTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { codexAuthTask = nil }
+            do {
+                try await StoreAccess.codexClient.signOut()
+                states.removeValue(forKey: .codex)?.cancel()
+                apply(layout)
+            } catch {
+                if !(error is CancellationError), !Task.isCancelled {
+                    presentStoreError(error, title: "Не удалось выйти из Codex")
+                }
+            }
+        }
+    }
+
+    @objc private func toggleDemo() {
+        guard codexAuthTask == nil else { return }
+        DispatchQueue.main.async {
+            let chosen: BarLayout
+            if let liveLayout = self.liveLayout {
+                chosen = liveLayout
+                self.liveLayout = nil
+            } else {
+                self.liveLayout = self.layout
+                chosen = BarLayout(providers: [.claude, .codex], stacked: true)
+            }
+            self.states.values.forEach { $0.cancel() }
+            self.states.removeAll()
+            self.apply(chosen)
+        }
+    }
+
+    private func presentStoreError(_ error: Error, title: String) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert(error: error)
+        alert.messageText = title
+        alert.runModal()
+    }
+    #endif
+
+    @objc private func toggleLoginItem() {
+        do {
+            if SMAppService.mainApp.status == .enabled {
+                try SMAppService.mainApp.unregister()
+            } else {
+                try SMAppService.mainApp.register()
+            }
+        } catch {
+            log.error("login item toggle failed: \(String(describing: error), privacy: .public)")
+            let alert = NSAlert(error: error)
+            alert.messageText = "Не удалось изменить автозапуск"
+            alert.runModal()
+        }
+    }
+}
+
+#if AIPACEBAR_APP_STORE
+private struct DemoUsageProvider: UsageProvider {
+    let provider: ProviderID
+    func fetchWeekly() async throws -> LimitWindow {
+        LimitWindow(utilization: provider == .claude ? 67 : 31, resetsAt: Date().addingTimeInterval(3 * 24 * 60 * 60))
+    }
+}
+#endif
