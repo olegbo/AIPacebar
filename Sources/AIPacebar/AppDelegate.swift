@@ -63,10 +63,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     #if !AIPACEBAR_APP_STORE
-    /// The shell answered that there is no Codex: stop asking on every refresh. Running the
-    /// user's shell profile again and again for someone who only uses Claude is not acceptable.
-    /// Refresh in the menu asks again.
-    private var shellSaidNoCodex = false
+    /// The automatic search for Codex has ended for now: the shell said there is none, or gave
+    /// no answer several times in a row. Running the user's shell profile again and again for
+    /// someone who only uses Claude is not acceptable. Refresh in the menu starts it again.
+    private var codexSearchStopped = false
+    private var unansweredCodexSearches = 0
+    private static let maxUnansweredCodexSearches = 3
+    /// Bumped by Refresh. A search started before the click reports into an older round and is
+    /// ignored, so it can't stop the search the click has just restarted.
+    private var codexSearchRound = 0
 
     private static func defaultLayout(hasCodex: Bool) -> BarLayout {
         let hasClaudeSnapshot = FileManager.default.isReadableFile(atPath: ClaudeUsageClient.defaultSnapshotURL.path)
@@ -78,21 +83,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Codex installed outside the well-known paths (nvm, volta, asdf) is only found by asking
     /// the login shell, which can take seconds. Done off the main thread so launch isn't held up.
     private func addCodexIfShellFindsIt() {
+        let round = codexSearchRound
         Task.detached(priority: .utility) { [weak self] in
             do {
                 if try await CodexLocator.shared.locateInBackground() != nil {
                     await self?.applyDefaultLayoutWithCodex()
                 } else {
-                    await self?.stopLookingForCodex()
+                    await self?.codexSearchEnded(round: round, answered: true)
                 }
             } catch {
-                // The shell gave no answer this time; a later refresh asks again.
+                // The shell gave no answer this time; a later refresh asks again, a few times.
+                await self?.codexSearchEnded(round: round, answered: false)
             }
         }
     }
 
-    private func stopLookingForCodex() {
-        shellSaidNoCodex = true
+    private func codexSearchEnded(round: Int, answered: Bool) {
+        guard round == codexSearchRound else { return }
+        if !answered { unansweredCodexSearches += 1 }
+        if answered || unansweredCodexSearches >= Self.maxUnansweredCodexSearches { codexSearchStopped = true }
+    }
+
+    private func restartCodexSearch() {
+        codexSearchRound += 1
+        codexSearchStopped = false
+        unansweredCodexSearches = 0
     }
 
     private func applyDefaultLayoutWithCodex() {
@@ -103,7 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 // The user may have chosen a layout while the shell was starting; theirs wins.
                 guard let self, self.store.loadLayout() == nil, !self.layout.providers.contains(.codex) else { return }
-                self.apply(AppDelegate.defaultLayout(hasCodex: true))
+                // Codex is added to what is shown; nothing is taken away. Recomputing the
+                // default here could drop the Claude pill (no snapshot yet) minutes after
+                // launch, while the user is setting up its export.
+                self.apply(BarLayout(providers: Set(self.layout.providers + [.codex]), stacked: self.layout.stacked))
             }
         }
     }
@@ -154,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The launch-time shell lookup may have timed out; try again while the layout is still
         // the automatic one, until the shell gives a definite answer. The locator spaces out
         // repeated attempts.
-        if !shellSaidNoCodex, store.loadLayout() == nil, !layout.providers.contains(.codex) { addCodexIfShellFindsIt() }
+        if !codexSearchStopped, store.loadLayout() == nil, !layout.providers.contains(.codex) { addCodexIfShellFindsIt() }
         #endif
     }
 
@@ -243,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if !AIPACEBAR_APP_STORE
         // The user may have just installed or moved Codex: don't answer from memory.
         CodexLocator.shared.askShellAgain()
-        shellSaidNoCodex = false
+        restartCodexSearch()
         #endif
         refreshAll()
     }
