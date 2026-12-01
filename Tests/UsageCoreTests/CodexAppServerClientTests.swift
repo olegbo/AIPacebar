@@ -72,6 +72,7 @@ import Testing
 
     private func withEmbeddedHelper(
         loginHost: String = "auth.openai.com",
+        account: String = #"{"type":"chatgpt","email":"user@example.com","planType":"plus"}"#,
         _ run: (CodexUsageClient) async throws -> Void
     ) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("embedded-codex-\(UUID())")
@@ -92,6 +93,7 @@ import Testing
               echo '{"method":"account/login/completed","params":{"loginId":"test","success":true}}'
               ;;
             *'"account/logout"'*) echo '{"id":2,"result":{}}' ;;
+            *'"account/read"'*) echo '{"id":2,"result":{"account":\(account),"requiresOpenaiAuth":true}}' ;;
           esac
         done
         """
@@ -109,6 +111,20 @@ import Testing
             let weekly = try await client.fetchWeekly()
             #expect(weekly.utilization == 12)
             try await client.signOut()
+        }
+    }
+
+    @Test func reportsSignedInWhenCodexHasAnAccount() async throws {
+        try await withEmbeddedHelper { client in
+            let signedIn = try await client.isSignedIn()
+            #expect(signedIn)
+        }
+    }
+
+    @Test func reportsSignedOutWhenAccountIsNull() async throws {
+        try await withEmbeddedHelper(account: "null") { client in
+            let signedIn = try await client.isSignedIn()
+            #expect(!signedIn)
         }
     }
 

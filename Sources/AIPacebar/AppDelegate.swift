@@ -17,6 +17,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timers: [Timer] = []
     #if AIPACEBAR_APP_STORE
     private var codexAuthTask: Task<Void, Never>?
+    /// Decides between "Sign in" and "Sign out" in the menu; nil until the first check.
+    /// Only this app signs its isolated Codex home in or out, so checking at launch and
+    /// updating after those actions keeps it current.
+    private var codexSignedIn: Bool?
     private var liveLayout: BarLayout?
     private var welcomeWindow: NSWindow?
     #endif
@@ -40,6 +44,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in self?.refreshAll() }
         }
         #if AIPACEBAR_APP_STORE
+        Task { @MainActor [weak self] in
+            let signedIn = try? await StoreAccess.codexClient.isSignedIn()
+            // A sign-in or sign-out finished meanwhile already set the fresher value.
+            if let self, self.codexSignedIn == nil { self.codexSignedIn = signedIn }
+        }
         if !UserDefaults.standard.bool(forKey: "store.welcomeShown") {
             UserDefaults.standard.set(true, forKey: "store.welcomeShown")
             showWelcome()
@@ -145,17 +154,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         layoutOptionItems().forEach(menu.addItem)
         menu.addItem(.separator())
         #if AIPACEBAR_APP_STORE
+        let hasClaudeFolder = StoreAccess.hasClaudeFolder
         if liveLayout == nil {
-            menu.addItem(item(language.text("Choose Claude folder…", "Подключить папку Claude…"), #selector(selectClaudeFolder)))
+            // Changing the folder stays available: it is how lost folder access gets fixed.
+            menu.addItem(hasClaudeFolder
+                ? item(language.text("Change Claude Folder…", "Сменить папку Claude…"), #selector(selectClaudeFolder))
+                : item(language.text("Choose Claude folder…", "Подключить папку Claude…"), #selector(selectClaudeFolder)))
             if codexAuthTask == nil {
-                menu.addItem(item(language.text("Sign in to Codex…", "Войти в Codex…"), #selector(signInToCodex)))
-                menu.addItem(item(language.text("Sign out of Codex", "Выйти из Codex"), #selector(signOutOfCodex)))
+                menu.addItem(codexSignedIn == true
+                    ? item(language.text("Sign out of Codex", "Выйти из Codex"), #selector(signOutOfCodex))
+                    : item(language.text("Sign in to Codex…", "Войти в Codex…"), #selector(signInToCodex)))
             } else {
                 menu.addItem(item(language.text("Cancel Codex sign-in", "Отменить вход в Codex"), #selector(cancelCodexSignIn)))
             }
         }
-        menu.addItem(item(liveLayout == nil ? language.text("Demo Mode", "Демо-режим") : language.text("Exit Demo Mode", "Выйти из демо"), #selector(toggleDemo)))
-        menu.addItem(item(language.text("Open Setup…", "Окно подключения…"), #selector(showWelcome)))
+        // The demo is for trying the app before connecting anything (and for App Review);
+        // the setup window repeats the items above, so it opens only from Finder or first launch.
+        if liveLayout != nil {
+            menu.addItem(item(language.text("Exit Demo Mode", "Выйти из демо"), #selector(toggleDemo)))
+        } else if codexSignedIn != true, !hasClaudeFolder {
+            menu.addItem(item(language.text("Demo Mode", "Демо-режим"), #selector(toggleDemo)))
+        }
         menu.addItem(item(language.text("Privacy Policy", "Политика конфиденциальности"), #selector(openPrivacyPolicy)))
         menu.addItem(.separator())
         #endif
@@ -242,7 +261,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             window.center()
             welcomeWindow = window
         }
-        (welcomeWindow?.contentView as? StoreWelcomeView)?.allowsConnection = liveLayout == nil
+        (welcomeWindow?.contentView as? StoreWelcomeView)?.update(
+            inDemo: liveLayout != nil, codexConnected: codexSignedIn == true, claudeConnected: StoreAccess.hasClaudeFolder)
         NSApp.activate(ignoringOtherApps: true)
         welcomeWindow?.makeKeyAndOrderFront(nil)
     }
@@ -288,6 +308,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     guard let self else { throw CancellationError() }
                     try await self.showCodexCode(prompt)
                 }
+                codexSignedIn = true
                 let chosen = BarLayout(providers: Set(layout.providers + [.codex]), stacked: layout.stacked)
                 store.saveLayout(chosen)
                 states.removeValue(forKey: .codex)?.cancel()
@@ -334,6 +355,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             defer { codexAuthTask = nil }
             do {
                 try await StoreAccess.codexClient.signOut()
+                codexSignedIn = false
                 states.removeValue(forKey: .codex)?.cancel()
                 apply(layout)
             } catch {

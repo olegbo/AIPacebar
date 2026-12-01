@@ -4,18 +4,23 @@ import UsageCore
 
 @MainActor
 final class StoreWelcomeView: NSView {
+    private let language: AppLanguage
     private let codexButton: NSButton
     private let claudeButton: NSButton
 
-    var allowsConnection = true {
-        didSet {
-            codexButton.isEnabled = allowsConnection
-            claudeButton.isEnabled = allowsConnection
-        }
+    /// Connected providers get a disabled "connected" button instead of a second sign-in offer.
+    func update(inDemo: Bool, codexConnected: Bool, claudeConnected: Bool) {
+        codexButton.title = codexConnected
+            ? language.text("Codex Connected", "Codex подключён") : language.text("Sign in to Codex…", "Войти в Codex…")
+        claudeButton.title = claudeConnected
+            ? language.text("Claude Connected", "Claude подключён") : language.text("Connect Claude…", "Подключить Claude…")
+        codexButton.isEnabled = !inDemo && !codexConnected
+        claudeButton.isEnabled = !inDemo && !claudeConnected
     }
 
     init(icon: NSImage, target: AnyObject, demo: Selector, codex: Selector, claude: Selector,
          language: AppLanguage = .current) {
+        self.language = language
         codexButton = NSButton(title: language.text("Sign in to Codex…", "Войти в Codex…"), target: target, action: codex)
         claudeButton = NSButton(title: language.text("Connect Claude…", "Подключить Claude…"), target: target, action: claude)
         super.init(frame: NSRect(x: 0, y: 0, width: 640, height: 400))

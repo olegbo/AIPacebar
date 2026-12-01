@@ -47,6 +47,14 @@ public struct CodexUsageClient: UsageProvider {
         }
     }
 
+    /// Whether Codex has a signed-in account; `account` is null after sign-out.
+    public func isSignedIn() async throws -> Bool {
+        try await withSession(timeout: timeout) { session in
+            let result = try await session.request(id: 2, method: "account/read", params: [:])
+            return try JSONDecoder().decode(AccountRead.self, from: result).account != nil
+        }
+    }
+
     public func signOut() async throws {
         try await withSession(timeout: timeout) { session in
             _ = try await session.request(id: 2, method: "account/logout", params: [:])
@@ -83,6 +91,12 @@ public struct CodexUsageClient: UsageProvider {
 
     private struct LoginCompletion: Decodable {
         let success: Bool
+    }
+
+    private struct AccountRead: Decodable {
+        /// Only presence matters; the account's fields are not read.
+        struct Account: Decodable {}
+        let account: Account?
     }
 }
 

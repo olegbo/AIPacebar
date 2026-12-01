@@ -25,6 +25,10 @@ enum StoreAccess {
     private static let bookmarkKey = "claude.snapshotFolder.bookmark"
     private static let snapshotName = "claude-weekly.json"
 
+    static var hasClaudeFolder: Bool {
+        UserDefaults.standard.data(forKey: bookmarkKey) != nil
+    }
+
     /// Where the status line exporter writes. Inside the sandbox FileManager points into the
     /// app container, so the folder is built from the real home directory.
     private static var exportFolder: URL? {
