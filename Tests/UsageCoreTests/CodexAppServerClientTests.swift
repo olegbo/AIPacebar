@@ -177,6 +177,28 @@ import Testing
         }
     }
 
+    /// The real zsh with the real command, so a slip in its quoting can't hide behind the fake
+    /// shell. An empty ZDOTDIR keeps the machine's own profile out of it.
+    @Test func realZshFindsCodexOnPath() throws {
+        try withFakeShell("") { _, codex, _ in
+            let emptyProfile = codex.deletingLastPathComponent().appendingPathComponent("zdotdir")
+            try FileManager.default.createDirectory(at: emptyProfile, withIntermediateDirectories: true)
+            let environment = ["ZDOTDIR": emptyProfile.path, "HOME": emptyProfile.path,
+                               "PATH": "\(codex.deletingLastPathComponent().path):/usr/bin:/bin"]
+            let locator = CodexLocator(candidates: [], shellTimeout: 30, shellEnvironment: environment)
+            // Only the name is checked: zsh puts the system folders first on PATH, and a machine
+            // may have its own codex there.
+            #expect(locator.locate()?.lastPathComponent == "codex")
+        }
+    }
+
+    @Test func interactiveShellWithoutAnswerKeepsThePlainNo() throws {
+        // Plain run: "no codex". Interactive run: no marker at all, as after `exec fish`.
+        try withFakeShell("case \"$1\" in -ilc) exit 0 ;; esac\necho '\(CodexLocator.answerMarker)'") { shell, _, _ in
+            #expect(CodexLocator(candidates: [], shell: shell).lookUp() == .notFound)
+        }
+    }
+
     @Test func loginShellMissIsCached() throws {
         try withFakeShell("echo '\(CodexLocator.answerMarker)'") { shell, _, runs in
             let locator = CodexLocator(candidates: [], shell: shell)

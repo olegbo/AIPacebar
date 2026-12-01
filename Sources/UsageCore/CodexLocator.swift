@@ -18,9 +18,13 @@ public struct CodexLocator: Sendable {
     /// across refreshes instead of repeated on each one. It also remembers across launches
     /// where the shell found Codex.
     ///
-    /// Decision: the found path is remembered, not the bar layout derived from it. A saved
-    /// layout counts as the user's choice and would stop the default layout from adding Claude
-    /// later, once its export is set up.
+    /// Decisions:
+    /// - The found path is remembered, not the bar layout derived from it. A saved layout counts
+    ///   as the user's choice and would stop the default layout from adding Claude later, once
+    ///   its export is set up.
+    /// - The remembered path is a hint, not the answer. It decides the layout at launch and
+    ///   stands in when the shell gives no answer; otherwise the shell is asked once per app
+    ///   session and wins, so a Codex moved to another place (a new node version) is picked up.
     public static let shared = CodexLocator(rememberedPathKey: "codex.shellFoundPath")
 
     /// How long "the shell found nothing" is trusted. Decision: long, not short. Every lookup
@@ -46,13 +50,15 @@ public struct CodexLocator: Sendable {
     private let shell: URL
     private let shellTimeout: TimeInterval
     private let rememberedPathKey: String?
+    private let shellEnvironment: [String: String]?
     private let cache = ShellLookupCache()
 
-    /// `shell` and `shellTimeout` exist for tests; the app uses the defaults.
+    /// `shell`, `shellTimeout` and `shellEnvironment` exist for tests; the app uses the defaults.
     /// `rememberedPathKey` is the UserDefaults key under which a shell-found path is kept.
     public init(candidates: [URL] = CodexLocator.defaultCandidates, useLoginShell: Bool = true,
                 shell: URL = URL(fileURLWithPath: "/bin/zsh"), shellTimeout: TimeInterval = 15,
-                rememberedPathKey: String? = nil) {
+                rememberedPathKey: String? = nil, shellEnvironment: [String: String]? = nil) {
+        self.shellEnvironment = shellEnvironment
         self.candidates = candidates
         self.useLoginShell = useLoginShell
         self.shell = shell
@@ -63,12 +69,17 @@ public struct CodexLocator: Sendable {
     /// The quick checks only: the well-known paths and the path the shell reported earlier.
     /// Safe on the main thread.
     public func locateWithoutShell() -> URL? {
-        if let found = candidates.first(where: { Self.isExecutable($0.path) }) { return found }
-        if let key = rememberedPathKey, let path = UserDefaults.standard.string(forKey: key),
-           Self.isExecutable(path) {
-            return URL(fileURLWithPath: path)
-        }
-        return nil
+        knownCandidate() ?? rememberedPath()
+    }
+
+    private func knownCandidate() -> URL? {
+        candidates.first { Self.isExecutable($0.path) }
+    }
+
+    private func rememberedPath() -> URL? {
+        guard let key = rememberedPathKey, let path = UserDefaults.standard.string(forKey: key),
+              Self.isExecutable(path) else { return nil }
+        return URL(fileURLWithPath: path)
     }
 
     /// May block for up to twice `shellTimeout`; not for the main thread.
@@ -78,13 +89,21 @@ public struct CodexLocator: Sendable {
     }
 
     func lookUp() -> Answer {
-        if let quick = locateWithoutShell() { return .found(quick) }
+        if let known = knownCandidate() { return .found(known) }
         guard useLoginShell else { return .notFound }
         let answer = cache.value(retryMissAfter: Self.missRetryInterval) { lookUpInLoginShell() }
-        if case .found(let url) = answer, let key = rememberedPathKey {
-            UserDefaults.standard.set(url.path, forKey: key)
+        switch answer {
+        case .found(let url):
+            if let key = rememberedPathKey { UserDefaults.standard.set(url.path, forKey: key) }
+            return answer
+        case .notFound:
+            // The shell is definite: whatever was remembered is no longer on PATH.
+            if let key = rememberedPathKey { UserDefaults.standard.removeObject(forKey: key) }
+            return answer
+        case .unknown:
+            // No answer this time; the path that worked before is the best guess.
+            return rememberedPath().map(Answer.found) ?? answer
         }
-        return answer
     }
 
     /// `locate()` for async code. The shell lookup blocks its thread for a long time, so it runs
@@ -98,6 +117,8 @@ public struct CodexLocator: Sendable {
         let answer = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 once.wait(with: continuation)
+                // Nobody is waiting for the answer of a cancelled request: don't start a shell.
+                guard !Task.isCancelled else { return once.resume(nil) }
                 DispatchQueue.global(qos: .utility).async { once.resume(lookUp()) }
             }
         } onCancel: {
@@ -111,10 +132,10 @@ public struct CodexLocator: Sendable {
         }
     }
 
-    /// Makes the next lookup ask the shell again even if it recently found nothing. For a
-    /// refresh the user asked for, e.g. right after installing Codex.
-    public func forgetMiss() {
-        cache.forgetMiss()
+    /// Makes the next lookup ask the shell again, whatever it said before. For a refresh the
+    /// user asked for, e.g. right after installing Codex or moving it.
+    public func askShellAgain() {
+        cache.forget()
     }
 
     /// `isExecutableFile` alone is also true for a folder one may enter.
@@ -134,7 +155,10 @@ public struct CodexLocator: Sendable {
         let plain = ask(shellFlags: "-lc")
         // A plain shell that hangs or breaks won't do better with more of the profile loaded.
         guard plain == .notFound else { return plain }
-        return ask(shellFlags: "-ilc")
+        let interactive = ask(shellFlags: "-ilc")
+        // The plain shell did answer "no codex". An interactive one that gives no answer (a
+        // ~/.zshrc ending in `exec fish`) doesn't take that back.
+        return interactive == .unknown ? .notFound : interactive
     }
 
     /// One shell run, limited to `shellTimeout`. The limit is generous because an interactive
@@ -153,6 +177,7 @@ public struct CodexLocator: Sendable {
 
         let process = Process()
         process.executableURL = shell
+        if let shellEnvironment { process.environment = shellEnvironment }
         // `whence -p` looks only at PATH; `command -v` would report an alias or function
         // named codex from ~/.zshrc instead of the binary. The answer is printed after a marker
         // (empty when there is no codex), because profile scripts print lines of their own,
@@ -207,12 +232,11 @@ private final class ShellLookupCache: @unchecked Sendable {
     private var entry: (answer: CodexLocator.Answer, checkedAt: Date, retryAfter: TimeInterval)?
     private var unknownsInARow = 0
 
-    func forgetMiss() {
+    func forget() {
         // Called from the main thread. The lock is held for the length of a lookup; if one is
         // running, its fresh answer is about to replace the entry anyway.
         guard lock.try() else { return }
         defer { lock.unlock() }
-        if case .found? = entry?.answer { return }
         entry = nil
         unknownsInARow = 0
     }

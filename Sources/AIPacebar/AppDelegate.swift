@@ -241,8 +241,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func refreshClicked() {
         #if !AIPACEBAR_APP_STORE
-        // The user may have just installed Codex: don't answer from a remembered "not found".
-        CodexLocator.shared.forgetMiss()
+        // The user may have just installed or moved Codex: don't answer from memory.
+        CodexLocator.shared.askShellAgain()
         shellSaidNoCodex = false
         #endif
         refreshAll()

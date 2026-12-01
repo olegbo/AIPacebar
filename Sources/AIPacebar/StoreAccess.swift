@@ -6,7 +6,6 @@ import UsageCore
 enum StoreAccessError: Error {
     case panelUnavailable
     case bookmarkFailed
-    case wrongFolderChosen
 
     /// Takes the caller's language so the text matches the alert title next to it.
     func description(language: AppLanguage) -> String {
@@ -19,10 +18,6 @@ enum StoreAccessError: Error {
             return language.text(
                 "macOS did not let AIPacebar remember this folder. Choose it again.",
                 "macOS не дала AIPacebar запомнить эту папку. Выберите её ещё раз.")
-        case .wrongFolderChosen:
-            return language.text(
-                "This folder has no claude-weekly.json. Choose the folder your Claude Code status line export writes to: by default, AIPacebar inside Application Support. If it isn't there, set up the export first: it creates the folder.",
-                "В этой папке нет файла claude-weekly.json. Выберите папку, куда пишет экспорт из status line Claude Code: по умолчанию это AIPacebar внутри Application Support. Если её там нет, сначала настройте экспорт: он создаёт эту папку.")
         }
     }
 }
@@ -89,16 +84,22 @@ enum StoreAccess {
         guard response == .OK, let folder = panel.url else { return .cancelled }
         // Checked now, while the picker's access certainly holds (verifyBookmark stops an access).
         let hasSnapshot = FileManager.default.fileExists(atPath: folder.appendingPathComponent(snapshotName).path)
-        // A folder with a snapshot is accepted under any name: the exporter can write to a custom
-        // folder, and the App Review notes use one. Without a snapshot only the default export
-        // folder is accepted (export set up, no reply from Claude yet), compared by full path: a
-        // folder that merely shares its name is not it. Anything else is a wrong pick: if the
-        // export folder is missing, macOS opens the picker somewhere else, and "Connect" with
-        // nothing selected would save access to whatever unrelated folder it is showing.
+        // Decision: a folder that has a snapshot, or is the default export folder, connects
+        // straight away; any other folder needs the user's confirmation.
+        // - With a snapshot any name is fine: the exporter can write to a custom folder, and
+        //   the App Review notes use one.
+        // - An empty custom folder can be right too (export set up, no reply from Claude yet),
+        //   so it is not refused.
+        // - But it can also be an accident: if the export folder is missing, macOS opens the
+        //   picker somewhere else, and "Connect" with nothing selected returns whatever
+        //   unrelated folder it is showing. Hence the question instead of a silent save.
         // Symlinks are resolved on both sides: a home folder reached through one gives two
         // different strings for the same place.
-        guard hasSnapshot || folder.resolvingSymlinksInPath().path == exportFolder?.resolvingSymlinksInPath().path else {
-            throw StoreAccessError.wrongFolderChosen
+        let isDefaultFolder = folder.resolvingSymlinksInPath().path == exportFolder?.resolvingSymlinksInPath().path
+        var confirmedEmpty = false
+        if !hasSnapshot, !isDefaultFolder {
+            guard confirmFolderWithoutSnapshot(folder, language: language) else { return .cancelled }
+            confirmedEmpty = true
         }
         let bookmark: Data
         do {
@@ -112,7 +113,20 @@ enum StoreAccess {
         // is live this check may be unable to fail.
         try verifyBookmark(bookmark)
         UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
-        return hasSnapshot ? .connected : .connectedWithoutSnapshot
+        // A user who just confirmed an empty folder has been told already; no second warning.
+        return hasSnapshot || confirmedEmpty ? .connected : .connectedWithoutSnapshot
+    }
+
+    @MainActor private static func confirmFolderWithoutSnapshot(_ folder: URL, language: AppLanguage) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = language.text("“\(folder.lastPathComponent)” has no Claude data yet",
+                                          "В папке «\(folder.lastPathComponent)» пока нет данных Claude")
+        alert.informativeText = language.text(
+            "Connect it only if your Claude Code status line export writes to this folder. By default the export writes to AIPacebar inside Application Support; if that folder isn't there, set up the export first.",
+            "Подключайте её, только если экспорт из status line Claude Code пишет именно сюда. По умолчанию экспорт пишет в AIPacebar внутри Application Support; если такой папки нет, сначала настройте экспорт.")
+        alert.addButton(withTitle: language.text("Connect Anyway", "Всё равно подключить"))
+        alert.addButton(withTitle: language.text("Cancel", "Отмена"))
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     static func readClaudeSnapshot() throws -> Data {
