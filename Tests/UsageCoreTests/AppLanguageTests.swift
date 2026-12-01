@@ -21,4 +21,10 @@ import Testing
         #expect(error.description(language: .english) == "The provider did not return a weekly limit.")
         #expect(error.description(language: .russian) == "В ответе нет недельного лимита.")
     }
+
+    @Test func lostFolderAccessAsksToReconnectInsteadOfSetup() {
+        let error = UsageClientError.claudeFolderUnavailable
+        #expect(error.description(language: .english).contains("Connect it again"))
+        #expect(error.description(language: .russian).contains("Подключите её заново"))
+    }
 }

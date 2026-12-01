@@ -265,11 +265,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func selectClaudeFolder() {
         Task { @MainActor in
             do {
-                guard try StoreAccess.selectClaudeFolder() else { return }
+                let selection = try StoreAccess.selectClaudeFolder()
+                guard selection != .cancelled else { return }
                 let chosen = BarLayout(providers: Set(layout.providers + [.claude]), stacked: layout.stacked)
                 store.saveLayout(chosen)
                 states.removeValue(forKey: .claude)?.cancel()
                 apply(chosen)
+                if selection == .connectedWithoutSnapshot { warnNoClaudeSnapshot() }
             } catch {
                 presentStoreError(error, title: language.text("Could not connect the Claude folder", "Не удалось подключить папку Claude"))
             }
@@ -306,7 +308,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = language.text("Open the official OpenAI website, sign in, and enter the one-time code.", "Откройте официальный сайт OpenAI, войдите в свой аккаунт и введите одноразовый код.")
         let code = NSTextField(labelWithString: prompt.userCode)
         code.font = .monospacedSystemFont(ofSize: 20, weight: .semibold)
+        code.alignment = .center
         code.isSelectable = true
+        // NSAlert keeps the accessory view's frame as given, and a fresh label is too small
+        // for a 20 pt code, so size it to the whole code before attaching.
+        let fitting = code.fittingSize
+        code.frame = NSRect(x: 0, y: 0, width: max(fitting.width + 16, 260), height: fitting.height + 8)
         alert.accessoryView = code
         alert.addButton(withTitle: language.text("Copy Code and Open Website", "Скопировать код и открыть сайт"))
         alert.addButton(withTitle: language.text("Cancel", "Отмена"))
@@ -354,12 +361,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func warnNoClaudeSnapshot() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = language.text("The folder is connected, but it has no Claude data yet",
+                                          "Папка подключена, но данных Claude в ней пока нет")
+        alert.informativeText = language.text(
+            "Make sure you chose the AIPacebar folder and set up the Claude Code status line export. The data appears after Claude's first reply.",
+            "Проверьте, что выбрана папка AIPacebar и в Claude Code настроен экспорт из status line. Данные появятся после первого ответа Claude.")
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
     private func presentStoreError(_ error: Error, title: String) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = title
-        alert.informativeText = (error as? UsageClientError)?.description(language: language)
-            ?? language.text("Try again or check the selected source.", "Повторите попытку или проверьте выбранный источник.")
+        // Other errors (bookmarks, the picker) carry their own localized explanation.
+        alert.informativeText = (error as? UsageClientError)?.description(language: language) ?? error.localizedDescription
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }

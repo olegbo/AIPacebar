@@ -2,10 +2,38 @@
 import AppKit
 import UsageCore
 
-enum StoreAccess {
-    private static let bookmarkKey = "claude.snapshotFolder.bookmark"
+enum StoreAccessError: LocalizedError {
+    case panelUnavailable
 
-    @MainActor static func selectClaudeFolder() throws -> Bool {
+    var errorDescription: String? {
+        AppLanguage.current.text(
+            "macOS could not show the folder picker. Quit AIPacebar, open it again and retry.",
+            "macOS не смогла показать окно выбора папки. Закройте AIPacebar, откройте снова и повторите.")
+    }
+}
+
+enum StoreAccess {
+    enum FolderSelection {
+        case cancelled
+        case connected
+        /// Saved, but the folder has no snapshot yet: a wrong folder or no export so far.
+        case connectedWithoutSnapshot
+    }
+
+    /// Nobody can dismiss the picker this fast; a quicker `.cancel` means it never appeared.
+    private static let instantCancel: TimeInterval = 0.5
+    private static let bookmarkKey = "claude.snapshotFolder.bookmark"
+    private static let snapshotName = "claude-weekly.json"
+
+    /// Where the status line exporter writes. Inside the sandbox FileManager points into the
+    /// app container, so the folder is built from the real home directory.
+    private static var exportFolder: URL? {
+        guard let home = getpwuid(getuid())?.pointee.pw_dir else { return nil }
+        return URL(fileURLWithPath: String(cString: home), isDirectory: true)
+            .appendingPathComponent("Library/Application Support/AIPacebar", isDirectory: true)
+    }
+
+    @MainActor static func selectClaudeFolder() throws -> FolderSelection {
         let language = AppLanguage.current
         let panel = NSOpenPanel()
         panel.title = language.text("Claude Snapshot Folder", "Папка снимка Claude")
@@ -14,11 +42,25 @@ enum StoreAccess {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
+        // Open right at the export folder (or its parent before the first export):
+        // ~/Library is hidden in Finder, so it is hard to reach by hand.
+        if let folder = exportFolder {
+            let exists = FileManager.default.fileExists(atPath: folder.path)
+            panel.directoryURL = exists ? folder : folder.deletingLastPathComponent()
+        }
         NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let folder = panel.url else { return false }
+        // When the picker service can't verify the app (e.g. the bundle was rebuilt while the
+        // app kept running), runModal returns .cancel at once instead of reporting an error.
+        let shownAt = Date()
+        let response = panel.runModal()
+        if response == .cancel, Date().timeIntervalSince(shownAt) < instantCancel {
+            throw StoreAccessError.panelUnavailable
+        }
+        guard response == .OK, let folder = panel.url else { return .cancelled }
         defer { folder.stopAccessingSecurityScopedResource() }
         UserDefaults.standard.set(try makeBookmark(folder), forKey: bookmarkKey)
-        return true
+        let hasSnapshot = FileManager.default.fileExists(atPath: folder.appendingPathComponent(snapshotName).path)
+        return hasSnapshot ? .connected : .connectedWithoutSnapshot
     }
 
     static func readClaudeSnapshot() throws -> Data {
@@ -26,14 +68,15 @@ enum StoreAccess {
             throw UsageClientError.claudeSnapshotMissing
         }
         var isStale = false
-        let folder = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
-                             relativeTo: nil, bookmarkDataIsStale: &isStale)
-        guard folder.startAccessingSecurityScopedResource() else { throw UsageClientError.claudeSnapshotMissing }
+        // The folder was moved, deleted or its permission revoked: only reconnecting helps.
+        guard let folder = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                                    relativeTo: nil, bookmarkDataIsStale: &isStale),
+              folder.startAccessingSecurityScopedResource() else { throw UsageClientError.claudeFolderUnavailable }
         defer { folder.stopAccessingSecurityScopedResource() }
         if isStale, let replacement = try? makeBookmark(folder) {
             UserDefaults.standard.set(replacement, forKey: bookmarkKey)
         }
-        return try Data(contentsOf: folder.appendingPathComponent("claude-weekly.json"))
+        return try Data(contentsOf: folder.appendingPathComponent(snapshotName))
     }
 
     static var codexClient: CodexUsageClient {

@@ -30,6 +30,7 @@ public enum UsageClientError: LocalizedError, Equatable {
     case claudeSnapshotMissing
     case claudeSnapshotInvalid
     case claudeSnapshotExpired
+    case claudeFolderUnavailable
     case noWeeklyLimit
     case codexNotInstalled
     case codexInvalidLoginURL
@@ -55,6 +56,9 @@ public enum UsageClientError: LocalizedError, Equatable {
         case .claudeSnapshotExpired:
             return language.text("The Claude weekly window ended. Waiting for new data from Claude Code.",
                                  "Неделя Claude закончилась. Дождитесь новых данных из Claude Code.")
+        case .claudeFolderUnavailable:
+            return language.text("AIPacebar lost access to the Claude folder. Connect it again from the menu.",
+                                 "Нет доступа к папке Claude. Подключите её заново через меню.")
         case .noWeeklyLimit:
             return language.text("The provider did not return a weekly limit.", "В ответе нет недельного лимита.")
         case .codexNotInstalled:
