@@ -72,6 +72,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Bumped by Refresh. A search started before the click reports into an older round and is
     /// ignored, so it can't stop the search the click has just restarted.
     private var codexSearchRound = 0
+    /// The round that has a search in flight, if any. Two refreshes close together (the timer
+    /// and wake from sleep) must not start two searches: they would share one shell run and
+    /// count its missing answer twice.
+    private var runningCodexSearchRound: Int?
 
     private static func defaultLayout(hasCodex: Bool) -> BarLayout {
         let hasClaudeSnapshot = FileManager.default.isReadableFile(atPath: ClaudeUsageClient.defaultSnapshotURL.path)
@@ -84,9 +88,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// the login shell, which can take seconds. Done off the main thread so launch isn't held up.
     private func addCodexIfShellFindsIt() {
         let round = codexSearchRound
+        guard runningCodexSearchRound != round else { return }
+        runningCodexSearchRound = round
         Task.detached(priority: .utility) { [weak self] in
             do {
                 if try await CodexLocator.shared.locateInBackground() != nil {
+                    await self?.codexSearchEnded(round: round, answered: true)
                     await self?.applyDefaultLayoutWithCodex()
                 } else {
                     await self?.codexSearchEnded(round: round, answered: true)
@@ -99,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func codexSearchEnded(round: Int, answered: Bool) {
+        if runningCodexSearchRound == round { runningCodexSearchRound = nil }
         guard round == codexSearchRound else { return }
         if !answered { unansweredCodexSearches += 1 }
         if answered || unansweredCodexSearches >= Self.maxUnansweredCodexSearches { codexSearchStopped = true }

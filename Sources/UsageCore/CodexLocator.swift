@@ -161,9 +161,11 @@ public struct CodexLocator: Sendable {
         switch ask(shellFlags: "-ilc") {
         case .found(let url): return .found(url)
         case .notFound: return .notFound
-        // The shell ran to the end without getting to the command (a ~/.zshrc ending in
-        // `exec fish`). That doesn't take back the plain shell's "no codex".
-        case .noAnswer: return .notFound
+        // The shell ran to the end without getting to the command. Usually that is a ~/.zshrc
+        // ending in `exec fish`, which doesn't take back the plain shell's "no codex". But if
+        // Codex was found here before, a one-off early exit (a plugin, an error in ~/.zshrc) is
+        // the likelier story: "unknown" keeps the remembered path in use instead of erasing it.
+        case .noAnswer: return rememberedPath() == nil ? .notFound : .unknown
         // A timeout is different: ~/.zshrc is where nvm and the like put codex on PATH, and
         // it never finished, so the plain shell's "no" proves nothing.
         case .failed: return .unknown
