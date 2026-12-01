@@ -152,24 +152,42 @@ public struct CodexLocator: Sendable {
     ///   `exec tmux` never gets to answer.
     /// Blocks the caller for up to twice `shellTimeout`, so it must not run on the main thread.
     private func lookUpInLoginShell() -> Answer {
-        let plain = ask(shellFlags: "-lc")
+        switch ask(shellFlags: "-lc") {
+        case .found(let url): return .found(url)
         // A plain shell that hangs or breaks won't do better with more of the profile loaded.
-        guard plain == .notFound else { return plain }
-        let interactive = ask(shellFlags: "-ilc")
-        // The plain shell did answer "no codex". An interactive one that gives no answer (a
-        // ~/.zshrc ending in `exec fish`) doesn't take that back.
-        return interactive == .unknown ? .notFound : interactive
+        case .noAnswer, .failed: return .unknown
+        case .notFound: break
+        }
+        switch ask(shellFlags: "-ilc") {
+        case .found(let url): return .found(url)
+        case .notFound: return .notFound
+        // The shell ran to the end without getting to the command (a ~/.zshrc ending in
+        // `exec fish`). That doesn't take back the plain shell's "no codex".
+        case .noAnswer: return .notFound
+        // A timeout is different: ~/.zshrc is where nvm and the like put codex on PATH, and
+        // it never finished, so the plain shell's "no" proves nothing.
+        case .failed: return .unknown
+        }
+    }
+
+    private enum ShellRun {
+        case found(URL)
+        case notFound
+        /// The shell exited without printing the answer line.
+        case noAnswer
+        /// The shell timed out or could not be started or read.
+        case failed
     }
 
     /// One shell run, limited to `shellTimeout`. The limit is generous because an interactive
     /// profile (oh-my-zsh, nvm) can take seconds to load.
-    private func ask(shellFlags: String) -> Answer {
+    private func ask(shellFlags: String) -> ShellRun {
         // Output goes to a file, not a pipe: a pipe is only readable to the end once every
         // process a profile script started has exited, which may be never.
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("aipacebar-codex-path-\(UUID().uuidString)")
         guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
-              let output = try? FileHandle(forWritingTo: outputURL) else { return .unknown }
+              let output = try? FileHandle(forWritingTo: outputURL) else { return .failed }
         defer {
             try? output.close()
             try? FileManager.default.removeItem(at: outputURL)
@@ -192,7 +210,7 @@ public struct CodexLocator: Sendable {
         do {
             try process.run()
         } catch {
-            return .unknown
+            return .failed
         }
         guard exited.wait(timeout: .now() + shellTimeout) == .success else {
             // SIGKILL, not terminate(): an interactive zsh ignores SIGTERM and would stay behind.
@@ -201,9 +219,9 @@ public struct CodexLocator: Sendable {
             // Known limit: only the shell is killed. A program the profile started and left
             // hanging stays; Process can't put the shell in its own group to kill them together.
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            return .unknown
+            return .failed
         }
-        guard let data = try? Data(contentsOf: outputURL) else { return .unknown }
+        guard let data = try? Data(contentsOf: outputURL) else { return .failed }
 
         // No marker line means the command never ran (the profile failed, or replaced the shell
         // with `exec fish`), which says nothing about Codex.
@@ -211,7 +229,7 @@ public struct CodexLocator: Sendable {
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .last { $0.hasPrefix(Self.answerMarker) }
-        guard let marked else { return .unknown }
+        guard let marked else { return .noAnswer }
         let path = String(marked.dropFirst(Self.answerMarker.count))
         guard path.hasPrefix("/"), Self.isExecutable(path) else { return .notFound }
         return .found(URL(fileURLWithPath: path))
@@ -231,14 +249,25 @@ private final class ShellLookupCache: @unchecked Sendable {
     private let lock = NSLock()
     private var entry: (answer: CodexLocator.Answer, checkedAt: Date, retryAfter: TimeInterval)?
     private var unknownsInARow = 0
+    /// Guarded by its own lock: `forget()` is called from the main thread and must not wait
+    /// for `lock`, which is held for the length of a shell lookup.
+    private let forgetLock = NSLock()
+    private var forgetRequested = false
 
+    /// Takes effect at the next `value` call. If a lookup is running right now, its answer
+    /// (started before the request) is dropped too, and the shell is asked once more.
     func forget() {
-        // Called from the main thread. The lock is held for the length of a lookup; if one is
-        // running, its fresh answer is about to replace the entry anyway.
-        guard lock.try() else { return }
-        defer { lock.unlock() }
-        entry = nil
-        unknownsInARow = 0
+        forgetLock.lock()
+        forgetRequested = true
+        forgetLock.unlock()
+    }
+
+    private func takeForgetRequest() -> Bool {
+        forgetLock.lock()
+        defer { forgetLock.unlock() }
+        let requested = forgetRequested
+        forgetRequested = false
+        return requested
     }
 
     /// The lock is held during the lookup on purpose: callers arriving meanwhile wait for its
@@ -246,6 +275,10 @@ private final class ShellLookupCache: @unchecked Sendable {
     func value(retryMissAfter: TimeInterval, lookUp: () -> CodexLocator.Answer) -> CodexLocator.Answer {
         lock.lock()
         defer { lock.unlock() }
+        if takeForgetRequest() {
+            entry = nil
+            unknownsInARow = 0
+        }
         if let entry {
             switch entry.answer {
             case .found(let url):

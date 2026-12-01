@@ -161,15 +161,20 @@ final class AppServerSession: @unchecked Sendable {
 
         let buffer = LineBuffer()
         output.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else {
-                // End of output. The handler must be removed or it keeps firing.
-                handle.readabilityHandler = nil
-                if let rest = buffer.takeRest() { continuation.yield(rest) }
-                continuation.finish()
+            // read(2), not `availableData`: that one raises an Objective-C exception on a read
+            // error, which Swift can't catch and which would take the app down.
+            var bytes = [UInt8](repeating: 0, count: 64 * 1024)
+            let count = read(handle.fileDescriptor, &bytes, bytes.count)
+            if count > 0 {
+                for line in buffer.append(Data(bytes[0..<count])) { continuation.yield(line) }
                 return
             }
-            for line in buffer.append(chunk) { continuation.yield(line) }
+            // Interrupted or nothing to read after all: the handler is called again.
+            if count < 0, errno == EINTR || errno == EAGAIN { return }
+            // End of output (0) or a read error. The handler must be removed or it keeps firing.
+            handle.readabilityHandler = nil
+            if let rest = buffer.takeRest() { continuation.yield(rest) }
+            continuation.finish()
         }
     }
 
