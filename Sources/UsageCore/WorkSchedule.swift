@@ -1,7 +1,8 @@
 import Foundation
 
 /// Working hours of the user. Weekdays use `Calendar` numbering: 1 = Sunday ... 7 = Saturday.
-/// When `endMinute <= startMinute` the working interval crosses midnight.
+/// When `endMinute <= startMinute` the working interval crosses midnight; equal values mean
+/// a 24-hour shift that starts at that time.
 public struct WorkSchedule: Equatable, Sendable {
     public let startMinute: Int
     public let endMinute: Int
@@ -18,6 +19,11 @@ public struct WorkSchedule: Equatable, Sendable {
     /// Working interval crosses midnight, e.g. 22:00-02:00.
     public var isOvernight: Bool { endMinute < startMinute }
 
+    /// A 24-hour shift: same start and end (e.g. 10:00-10:00), or 00:00-24:00.
+    public var isRoundTheClock: Bool {
+        endMinute == startMinute || (startMinute == 0 && endMinute == 24 * 60)
+    }
+
     public func replacing(startMinute: Int? = nil, endMinute: Int? = nil) -> WorkSchedule {
         WorkSchedule(startMinute: startMinute ?? self.startMinute,
                      endMinute: endMinute ?? self.endMinute,
@@ -31,7 +37,7 @@ public struct WorkSchedule: Equatable, Sendable {
 
     /// Seconds of working time inside `[from, to)`.
     public func workingSeconds(from: Date, to: Date, calendar: Calendar) -> TimeInterval {
-        guard to > from, !workdays.isEmpty, startMinute != endMinute else { return 0 }
+        guard to > from, !workdays.isEmpty else { return 0 }
 
         // Start one day earlier so an overnight shift that began yesterday is counted.
         var day = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: from))!
@@ -52,9 +58,21 @@ public struct WorkSchedule: Equatable, Sendable {
     }
 
     private func workInterval(on day: Date, calendar: Calendar) -> DateInterval? {
-        guard let start = calendar.date(byAdding: .minute, value: startMinute, to: day) else { return nil }
         let endOffset = endMinute > startMinute ? endMinute : endMinute + 24 * 60
-        guard let end = calendar.date(byAdding: .minute, value: endOffset, to: day) else { return nil }
+        guard let start = wallClock(startMinute, after: day, calendar: calendar),
+              let end = wallClock(endOffset, after: day, calendar: calendar), end > start else { return nil }
         return DateInterval(start: start, end: end)
+    }
+
+    /// The moment the clock shows `minute` minutes past the midnight that starts `day`; values of
+    /// 24 hours and more fall on the following days. Set as a clock time, not added as elapsed
+    /// minutes, so a daylight-saving change earlier that day does not shift the work hours.
+    private func wallClock(_ minute: Int, after day: Date, calendar: Calendar) -> Date? {
+        let minutesPerDay = 24 * 60
+        guard let shifted = calendar.date(byAdding: .day, value: minute / minutesPerDay, to: day) else { return nil }
+        let midnight = calendar.startOfDay(for: shifted)
+        let rest = minute % minutesPerDay
+        if rest == 0 { return midnight }
+        return calendar.date(bySettingHour: rest / 60, minute: rest % 60, second: 0, of: midnight)
     }
 }

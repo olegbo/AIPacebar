@@ -33,6 +33,7 @@ public enum UsageClientError: LocalizedError, Equatable {
     case claudeFolderUnavailable
     case noWeeklyLimit
     case codexNotInstalled
+    case codexLookupFailed
     case codexInvalidLoginURL
     case codexSignInFailed
     case codexBrowserFailed
@@ -64,6 +65,9 @@ public enum UsageClientError: LocalizedError, Equatable {
         case .codexNotInstalled:
             return language.text("Codex CLI not found. Install it with `brew install codex`.",
                                  "Codex CLI не найден. Установите его: `brew install codex`.")
+        case .codexLookupFailed:
+            return language.text("Could not check for Codex CLI: the shell did not answer. Choose Refresh to try again.",
+                                 "Не удалось проверить, установлен ли Codex CLI: оболочка не ответила. Нажмите «Обновить», чтобы повторить.")
         case .codexInvalidLoginURL:
             return language.text("The Codex sign-in address is invalid.", "Некорректный адрес входа в Codex.")
         case .codexSignInFailed:

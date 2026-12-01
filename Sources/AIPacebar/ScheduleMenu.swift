@@ -37,7 +37,8 @@ enum ScheduleMenu {
             submenu.addItem(item)
         }
 
-        let overnight = schedule.isOvernight ? language.text(" (overnight)", " (ночная смена)") : ""
+        let overnight = schedule.isRoundTheClock ? language.text(" (24 hours)", " (круглосуточно)")
+            : schedule.isOvernight ? language.text(" (overnight)", " (ночная смена)") : ""
         let label = language.text("Work hours", "Рабочее время")
         let title = "\(label): \(clock(schedule.startMinute))–\(clock(schedule.endMinute))\(overnight)"
         let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")

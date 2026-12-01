@@ -42,8 +42,20 @@ import Testing
     @Test func hangingServerTimesOut() async throws {
         let exe = try fakeCodex(respondingTo2: nil)
         defer { try? FileManager.default.removeItem(at: exe) }
+        let started = Date()
         await #expect(throws: UsageClientError.timeout) {
             try await CodexUsageClient(locate: { exe }, timeout: 1).fetchWeekly()
+        }
+        // The script's `sleep 30` outlives the script and keeps the output pipe open;
+        // the timeout must not wait for it.
+        #expect(Date().timeIntervalSince(started) < 10)
+    }
+
+    @Test func nullResultIsAnErrorNotACrash() async throws {
+        let exe = try fakeCodex(respondingTo2: #"{"id":2,"result":null}"#)
+        defer { try? FileManager.default.removeItem(at: exe) }
+        await #expect(throws: UsageClientError.noWeeklyLimit) {
+            try await CodexUsageClient(locate: { exe }, timeout: 10).fetchWeekly()
         }
     }
 
@@ -136,10 +148,51 @@ import Testing
         #expect(found == exe)
     }
 
-    @Test func loginShellResultIsExecutableIfFound() {
-        // Depends on the machine: only checks that whatever the shell reports is usable.
-        if let found = CodexLocator(candidates: [], useLoginShell: true).locate() {
-            #expect(FileManager.default.isExecutableFile(atPath: found.path))
+    /// A stand-in for the login shell, so the tests don't depend on the machine's own profile.
+    /// `runs` gets one line per launch.
+    private func withFakeShell(_ body: String, _ run: (_ shell: URL, _ codex: URL, _ runs: URL) throws -> Void) throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shell-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let codex = dir.appendingPathComponent("codex")
+        let runs = dir.appendingPathComponent("runs")
+        let shell = dir.appendingPathComponent("shell")
+        try Data("#!/bin/sh\n".utf8).write(to: codex)
+        let script = "#!/bin/sh\necho run >> '\(runs.path)'\n" + body.replacingOccurrences(of: "$CODEX", with: codex.path) + "\n"
+        try Data(script.utf8).write(to: shell)
+        for file in [codex, shell] {
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        try run(shell, codex, runs)
+    }
+
+    private func launches(_ runs: URL) -> Int {
+        (try? String(contentsOf: runs, encoding: .utf8))?.split(separator: "\n").count ?? 0
+    }
+
+    @Test func loginShellAnswerIsPickedOutOfProfileOutput() throws {
+        // A banner before the answer and a path-like line after it, as ~/.zlogout may print.
+        try withFakeShell("echo 'Welcome back'\necho '\(CodexLocator.answerMarker)$CODEX'\necho /tmp") { shell, codex, _ in
+            #expect(CodexLocator(candidates: [], shell: shell).locate()?.path == codex.path)
+        }
+    }
+
+    @Test func loginShellMissIsCached() throws {
+        try withFakeShell("echo '\(CodexLocator.answerMarker)'") { shell, _, runs in
+            let locator = CodexLocator(candidates: [], shell: shell)
+            #expect(locator.lookUp() == .notFound)
+            #expect(locator.lookUp() == .notFound)
+            // One lookup starts the shell twice (plain, then interactive); the second is cached.
+            #expect(launches(runs) == 2)
+        }
+    }
+
+    @Test func hangingLoginShellIsGivenUp() throws {
+        try withFakeShell("sleep 30") { shell, _, _ in
+            let started = Date()
+            // Not "not found": a shell that gives no answer says nothing about Codex.
+            #expect(CodexLocator(candidates: [], shell: shell, shellTimeout: 1).lookUp() == .unknown)
+            #expect(Date().timeIntervalSince(started) < 10)
         }
     }
 

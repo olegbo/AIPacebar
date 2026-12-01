@@ -14,39 +14,274 @@ public struct CodexLocator: Sendable {
         ].map(URL.init(fileURLWithPath:))
     }()
 
+    /// The app's locator. Shared so the shell lookup, which starts a whole shell, is cached
+    /// across refreshes instead of repeated on each one. It also remembers across launches
+    /// where the shell found Codex.
+    ///
+    /// Decision: the found path is remembered, not the bar layout derived from it. A saved
+    /// layout counts as the user's choice and would stop the default layout from adding Claude
+    /// later, once its export is set up.
+    public static let shared = CodexLocator(rememberedPathKey: "codex.shellFoundPath")
+
+    /// How long "the shell found nothing" is trusted. Decision: long, not short. Every lookup
+    /// runs the user's shell profile twice (side effects included), and with the Codex pill on
+    /// but Codex not installed a short interval would do that on each 5-minute refresh. The
+    /// price: a Codex installed outside the well-known paths while the app runs is noticed up
+    /// to this much later, or at once after Refresh in the menu or a relaunch.
+    private static let missRetryInterval: TimeInterval = 30 * 60
+
+    /// Prefix of the one output line that carries the shell's answer.
+    static let answerMarker = "__aipacebar_codex__="
+
+    enum Answer: Equatable, Sendable {
+        case found(URL)
+        /// Codex is not in the known places and the shell has none on its PATH.
+        case notFound
+        /// The shell timed out or could not answer: says nothing about whether Codex is installed.
+        case unknown
+    }
+
     private let candidates: [URL]
     private let useLoginShell: Bool
+    private let shell: URL
+    private let shellTimeout: TimeInterval
+    private let rememberedPathKey: String?
+    private let cache = ShellLookupCache()
 
-    public init(candidates: [URL] = CodexLocator.defaultCandidates, useLoginShell: Bool = true) {
+    /// `shell` and `shellTimeout` exist for tests; the app uses the defaults.
+    /// `rememberedPathKey` is the UserDefaults key under which a shell-found path is kept.
+    public init(candidates: [URL] = CodexLocator.defaultCandidates, useLoginShell: Bool = true,
+                shell: URL = URL(fileURLWithPath: "/bin/zsh"), shellTimeout: TimeInterval = 15,
+                rememberedPathKey: String? = nil) {
         self.candidates = candidates
         self.useLoginShell = useLoginShell
+        self.shell = shell
+        self.shellTimeout = shellTimeout
+        self.rememberedPathKey = rememberedPathKey
     }
 
-    public func locate() -> URL? {
-        if let found = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) {
-            return found
+    /// The quick checks only: the well-known paths and the path the shell reported earlier.
+    /// Safe on the main thread.
+    public func locateWithoutShell() -> URL? {
+        if let found = candidates.first(where: { Self.isExecutable($0.path) }) { return found }
+        if let key = rememberedPathKey, let path = UserDefaults.standard.string(forKey: key),
+           Self.isExecutable(path) {
+            return URL(fileURLWithPath: path)
         }
-        return useLoginShell ? lookUpInLoginShell() : nil
+        return nil
     }
 
-    private func lookUpInLoginShell() -> URL? {
+    /// May block for up to twice `shellTimeout`; not for the main thread.
+    public func locate() -> URL? {
+        if case .found(let url) = lookUp() { return url }
+        return nil
+    }
+
+    func lookUp() -> Answer {
+        if let quick = locateWithoutShell() { return .found(quick) }
+        guard useLoginShell else { return .notFound }
+        let answer = cache.value(retryMissAfter: Self.missRetryInterval) { lookUpInLoginShell() }
+        if case .found(let url) = answer, let key = rememberedPathKey {
+            UserDefaults.standard.set(url.path, forKey: key)
+        }
+        return answer
+    }
+
+    /// `locate()` for async code. The shell lookup blocks its thread for a long time, so it runs
+    /// on a Dispatch queue instead of stalling a Swift concurrency thread.
+    /// - Returns: the path, or nil when Codex is definitely not installed.
+    /// - Throws: `UsageClientError.codexLookupFailed` when the shell gave no answer, so a slow
+    ///   profile isn't reported as "not installed"; `CancellationError` when the caller is
+    ///   cancelled (at once; the lookup itself finishes in the background and is cached).
+    public func locateInBackground() async throws -> URL? {
+        let once = ResumeOnce<Answer?>()
+        let answer = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                once.wait(with: continuation)
+                DispatchQueue.global(qos: .utility).async { once.resume(lookUp()) }
+            }
+        } onCancel: {
+            once.resume(nil)
+        }
+        switch answer {
+        case .found(let url)?: return url
+        case .notFound?: return nil
+        case .unknown?: throw UsageClientError.codexLookupFailed
+        case nil: throw CancellationError()
+        }
+    }
+
+    /// Makes the next lookup ask the shell again even if it recently found nothing. For a
+    /// refresh the user asked for, e.g. right after installing Codex.
+    public func forgetMiss() {
+        cache.forgetMiss()
+    }
+
+    /// `isExecutableFile` alone is also true for a folder one may enter.
+    fileprivate static func isExecutable(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
+            && !isDirectory.boolValue && FileManager.default.isExecutableFile(atPath: path)
+    }
+
+    /// Asks a plain login shell first and an interactive one only if that finds nothing.
+    /// - Plain (`-lc`) reads ~/.zprofile and is safe with any ~/.zshrc.
+    /// - Interactive (`-ilc`) also reads ~/.zshrc, where PATH for nvm, volta, asdf and the like
+    ///   is usually set. It can't be the only attempt: a ~/.zshrc ending in `exec fish` or
+    ///   `exec tmux` never gets to answer.
+    /// Blocks the caller for up to twice `shellTimeout`, so it must not run on the main thread.
+    private func lookUpInLoginShell() -> Answer {
+        let plain = ask(shellFlags: "-lc")
+        // A plain shell that hangs or breaks won't do better with more of the profile loaded.
+        guard plain == .notFound else { return plain }
+        return ask(shellFlags: "-ilc")
+    }
+
+    /// One shell run, limited to `shellTimeout`. The limit is generous because an interactive
+    /// profile (oh-my-zsh, nvm) can take seconds to load.
+    private func ask(shellFlags: String) -> Answer {
+        // Output goes to a file, not a pipe: a pipe is only readable to the end once every
+        // process a profile script started has exited, which may be never.
+        let outputURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aipacebar-codex-path-\(UUID().uuidString)")
+        guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: outputURL) else { return .unknown }
+        defer {
+            try? output.close()
+            try? FileManager.default.removeItem(at: outputURL)
+        }
+
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lc", "command -v codex"]
-        let output = Pipe()
+        process.executableURL = shell
+        // `whence -p` looks only at PATH; `command -v` would report an alias or function
+        // named codex from ~/.zshrc instead of the binary. The answer is printed after a marker
+        // (empty when there is no codex), because profile scripts print lines of their own,
+        // before the command (banners) and after it (~/.zlogout).
+        process.arguments = [shellFlags, "print -r -- \"\(Self.answerMarker)$(whence -p codex)\""]
+        // A profile that waits for input gets end-of-file instead of hanging.
+        process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         do {
             try process.run()
         } catch {
-            return nil
+            return .unknown
         }
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        guard exited.wait(timeout: .now() + shellTimeout) == .success else {
+            // SIGKILL, not terminate(): an interactive zsh ignores SIGTERM and would stay behind.
+            // Only while the shell still runs: once it has exited, its pid may belong to
+            // another process.
+            // Known limit: only the shell is killed. A program the profile started and left
+            // hanging stays; Process can't put the shell in its own group to kill them together.
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            return .unknown
+        }
+        guard let data = try? Data(contentsOf: outputURL) else { return .unknown }
 
-        let path = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard process.terminationStatus == 0, path.hasPrefix("/"),
-              FileManager.default.isExecutableFile(atPath: path) else { return nil }
-        return URL(fileURLWithPath: path)
+        // No marker line means the command never ran (the profile failed, or replaced the shell
+        // with `exec fish`), which says nothing about Codex.
+        let marked = String(decoding: data, as: UTF8.self)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { $0.hasPrefix(Self.answerMarker) }
+        guard let marked else { return .unknown }
+        let path = String(marked.dropFirst(Self.answerMarker.count))
+        guard path.hasPrefix("/"), Self.isExecutable(path) else { return .notFound }
+        return .found(URL(fileURLWithPath: path))
+    }
+}
+
+/// Remembers what the shell said. A found path is reused while it stays executable and a
+/// definite miss is retried after `retryMissAfter`.
+///
+/// `unknown` (the shell hung or failed) is retried soon the first time, so one slow start isn't
+/// held against Codex for long, and then with a growing pause: a profile that always hangs
+/// costs a full timeout and may leave a process behind on every attempt.
+private final class ShellLookupCache: @unchecked Sendable {
+    private static let firstUnknownPause: TimeInterval = 60
+    private static let longestUnknownPause: TimeInterval = 30 * 60
+
+    private let lock = NSLock()
+    private var entry: (answer: CodexLocator.Answer, checkedAt: Date, retryAfter: TimeInterval)?
+    private var unknownsInARow = 0
+
+    func forgetMiss() {
+        // Called from the main thread. The lock is held for the length of a lookup; if one is
+        // running, its fresh answer is about to replace the entry anyway.
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        if case .found? = entry?.answer { return }
+        entry = nil
+        unknownsInARow = 0
+    }
+
+    /// The lock is held during the lookup on purpose: callers arriving meanwhile wait for its
+    /// answer instead of each starting a shell.
+    func value(retryMissAfter: TimeInterval, lookUp: () -> CodexLocator.Answer) -> CodexLocator.Answer {
+        lock.lock()
+        defer { lock.unlock() }
+        if let entry {
+            switch entry.answer {
+            case .found(let url):
+                if CodexLocator.isExecutable(url.path) { return entry.answer }
+            case .notFound, .unknown:
+                if Date().timeIntervalSince(entry.checkedAt) < entry.retryAfter { return entry.answer }
+            }
+        }
+        let answer = lookUp()
+        switch answer {
+        case .found:
+            unknownsInARow = 0
+            entry = (answer, Date(), 0)
+        case .notFound:
+            unknownsInARow = 0
+            entry = (answer, Date(), retryMissAfter)
+        case .unknown:
+            // 1, 2, 4, 8 ... minutes, up to the longest pause.
+            let pause = min(Self.firstUnknownPause * pow(2, Double(unknownsInARow)), Self.longestUnknownPause)
+            unknownsInARow += 1
+            entry = (answer, Date(), pause)
+        }
+        return answer
+    }
+}
+
+/// Hands one value to a continuation, whichever of several sources offers it first, and
+/// whether the offer comes before or after the continuation is ready.
+private final class ResumeOnce<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Value, Never>?
+    private var early: [Value] = []
+    private var finished = false
+
+    func wait(with continuation: CheckedContinuation<Value, Never>) {
+        lock.lock()
+        if let value = early.first {
+            early = []
+            lock.unlock()
+            continuation.resume(returning: value)
+        } else {
+            self.continuation = continuation
+            lock.unlock()
+        }
+    }
+
+    func resume(_ value: Value) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        if let continuation {
+            self.continuation = nil
+            lock.unlock()
+            continuation.resume(returning: value)
+        } else {
+            early = [value]
+            lock.unlock()
+        }
     }
 }

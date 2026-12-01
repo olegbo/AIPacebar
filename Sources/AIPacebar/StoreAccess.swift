@@ -1,14 +1,29 @@
 #if AIPACEBAR_APP_STORE
 import AppKit
+import os
 import UsageCore
 
-enum StoreAccessError: LocalizedError {
+enum StoreAccessError: Error {
     case panelUnavailable
+    case bookmarkFailed
+    case wrongFolderChosen
 
-    var errorDescription: String? {
-        AppLanguage.current.text(
-            "macOS could not show the folder picker. Quit AIPacebar, open it again and retry.",
-            "macOS не смогла показать окно выбора папки. Закройте AIPacebar, откройте снова и повторите.")
+    /// Takes the caller's language so the text matches the alert title next to it.
+    func description(language: AppLanguage) -> String {
+        switch self {
+        case .panelUnavailable:
+            return language.text(
+                "macOS could not show the folder picker. Quit AIPacebar, open it again and retry.",
+                "macOS не смогла показать окно выбора папки. Закройте AIPacebar, откройте снова и повторите.")
+        case .bookmarkFailed:
+            return language.text(
+                "macOS did not let AIPacebar remember this folder. Choose it again.",
+                "macOS не дала AIPacebar запомнить эту папку. Выберите её ещё раз.")
+        case .wrongFolderChosen:
+            return language.text(
+                "This folder has no claude-weekly.json. Choose the folder your Claude Code status line export writes to: by default, AIPacebar inside Application Support. If it isn't there, set up the export first: it creates the folder.",
+                "В этой папке нет файла claude-weekly.json. Выберите папку, куда пишет экспорт из status line Claude Code: по умолчанию это AIPacebar внутри Application Support. Если её там нет, сначала настройте экспорт: он создаёт эту папку.")
+        }
     }
 }
 
@@ -20,8 +35,12 @@ enum StoreAccess {
         case connectedWithoutSnapshot
     }
 
-    /// Nobody can dismiss the picker this fast; a quicker `.cancel` means it never appeared.
+    /// A quicker `.cancel` means the picker never appeared. Not measured yet: every cancel logs
+    /// its timing (see selectClaudeFolder), so adjust this from real numbers for a failed picker
+    /// and for an immediate Escape.
     private static let instantCancel: TimeInterval = 0.5
+    /// A stale bookmark is retried on every refresh; one log entry per session is enough.
+    private static let staleRefreshFailureLogged = OSAllocatedUnfairLock(initialState: false)
     private static let bookmarkKey = "claude.snapshotFolder.bookmark"
     private static let snapshotName = "claude-weekly.json"
 
@@ -30,7 +49,8 @@ enum StoreAccess {
     private static var exportFolder: URL? {
         guard let home = getpwuid(getuid())?.pointee.pw_dir else { return nil }
         return URL(fileURLWithPath: String(cString: home), isDirectory: true)
-            .appendingPathComponent("Library/Application Support/AIPacebar", isDirectory: true)
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+            .appendingPathComponent("AIPacebar", isDirectory: true)
     }
 
     @MainActor static func selectClaudeFolder() throws -> FolderSelection {
@@ -42,24 +62,56 @@ enum StoreAccess {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        // Open right at the export folder (or its parent before the first export):
-        // ~/Library is hidden in Finder, so it is hard to reach by hand.
-        if let folder = exportFolder {
-            let exists = FileManager.default.fileExists(atPath: folder.path)
-            panel.directoryURL = exists ? folder : folder.deletingLastPathComponent()
-        }
+        // Decision: the picker opens inside the export folder itself, with no existence check.
+        // - ~/Library is hidden in Finder, so the user can't be asked to browse there.
+        // - When the folder exists (the exporter has run), "Connect" with nothing selected picks
+        //   it: one click, which is the point of this flow.
+        // - When it doesn't exist yet, there is nothing to connect wherever the picker opens, so
+        //   opening at the parent (Application Support) instead would gain nothing and cost every
+        //   other user an extra step.
+        // - The sandbox can't see outside the container, so an existence check here would always
+        //   fail; where the picker lands for a missing folder is left to macOS.
+        // Do not change this to the parent folder or add a check without testing a sandboxed build.
+        panel.directoryURL = exportFolder
         NSApp.activate(ignoringOtherApps: true)
         // When the picker service can't verify the app (e.g. the bundle was rebuilt while the
         // app kept running), runModal returns .cancel at once instead of reporting an error.
         let shownAt = Date()
         let response = panel.runModal()
-        if response == .cancel, Date().timeIntervalSince(shownAt) < instantCancel {
-            throw StoreAccessError.panelUnavailable
+        let elapsed = Date().timeIntervalSince(shownAt)
+        if response == .cancel {
+            // .notice, not .info: .info entries are dropped from `log show` and sysdiagnose.
+            log.notice("folder picker cancelled after \(elapsed, format: .fixed(precision: 3), privacy: .public) s")
+            if elapsed < instantCancel { throw StoreAccessError.panelUnavailable }
         }
+        // The picker already granted access to its URL; this code never started access itself,
+        // so it does not stop it either.
         guard response == .OK, let folder = panel.url else { return .cancelled }
-        defer { folder.stopAccessingSecurityScopedResource() }
-        UserDefaults.standard.set(try makeBookmark(folder), forKey: bookmarkKey)
+        // Checked now, while the picker's access certainly holds (verifyBookmark stops an access).
         let hasSnapshot = FileManager.default.fileExists(atPath: folder.appendingPathComponent(snapshotName).path)
+        // A folder with a snapshot is accepted under any name: the exporter can write to a custom
+        // folder, and the App Review notes use one. Without a snapshot only the default export
+        // folder is accepted (export set up, no reply from Claude yet), compared by full path: a
+        // folder that merely shares its name is not it. Anything else is a wrong pick: if the
+        // export folder is missing, macOS opens the picker somewhere else, and "Connect" with
+        // nothing selected would save access to whatever unrelated folder it is showing.
+        // Symlinks are resolved on both sides: a home folder reached through one gives two
+        // different strings for the same place.
+        guard hasSnapshot || folder.resolvingSymlinksInPath().path == exportFolder?.resolvingSymlinksInPath().path else {
+            throw StoreAccessError.wrongFolderChosen
+        }
+        let bookmark: Data
+        do {
+            bookmark = try makeBookmark(folder)
+        } catch {
+            logFailure("bookmark creation failed", error)
+            throw StoreAccessError.bookmarkFailed
+        }
+        // The picker's access hides a broken bookmark until the next launch, so check the
+        // bookmark before saving it. Not confirmed on a sandboxed build: while the picker's access
+        // is live this check may be unable to fail.
+        try verifyBookmark(bookmark)
+        UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
         return hasSnapshot ? .connected : .connectedWithoutSnapshot
     }
 
@@ -69,14 +121,39 @@ enum StoreAccess {
         }
         var isStale = false
         // The folder was moved, deleted or its permission revoked: only reconnecting helps.
-        guard let folder = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
-                                    relativeTo: nil, bookmarkDataIsStale: &isStale),
-              folder.startAccessingSecurityScopedResource() else { throw UsageClientError.claudeFolderUnavailable }
-        defer { folder.stopAccessingSecurityScopedResource() }
-        if isStale, let replacement = try? makeBookmark(folder) {
-            UserDefaults.standard.set(replacement, forKey: bookmarkKey)
+        // The cause is logged, since the user only sees the generic "connect again" message.
+        let folder: URL
+        do {
+            folder = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                             relativeTo: nil, bookmarkDataIsStale: &isStale)
+        } catch {
+            logFailure("bookmark resolution failed", error)
+            throw UsageClientError.claudeFolderUnavailable
         }
-        return try Data(contentsOf: folder.appendingPathComponent(snapshotName))
+        guard folder.startAccessingSecurityScopedResource() else {
+            log.error("security-scoped access denied for the Claude folder")
+            throw UsageClientError.claudeFolderUnavailable
+        }
+        defer { folder.stopAccessingSecurityScopedResource() }
+        if isStale {
+            // The old bookmark still resolves, so a failed refresh isn't fatal yet.
+            do {
+                UserDefaults.standard.set(try makeBookmark(folder), forKey: bookmarkKey)
+            } catch {
+                let alreadyLogged = staleRefreshFailureLogged.withLock { logged in
+                    defer { logged = true }
+                    return logged
+                }
+                if !alreadyLogged { logFailure("stale bookmark refresh failed", error) }
+            }
+        }
+        do {
+            return try Data(contentsOf: folder.appendingPathComponent(snapshotName))
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            // Access was granted but the read is refused (e.g. the folder was replaced).
+            logFailure("snapshot read refused", error)
+            throw UsageClientError.claudeFolderUnavailable
+        }
     }
 
     static var codexClient: CodexUsageClient {
@@ -84,6 +161,33 @@ enum StoreAccess {
         let home = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AIPacebar/Codex", isDirectory: true)
         return CodexUsageClient(bundledHelper: helper, home: home)
+    }
+
+    private static func verifyBookmark(_ bookmark: Data) throws {
+        var isStale = false
+        let resolved: URL
+        do {
+            resolved = try URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                               relativeTo: nil, bookmarkDataIsStale: &isStale)
+        } catch {
+            logFailure("new bookmark does not resolve", error)
+            throw StoreAccessError.bookmarkFailed
+        }
+        // Stale is not a failure: macOS reports it for some volumes even on a new bookmark, and
+        // readClaudeSnapshot refreshes stale bookmarks. Only the access and read below decide.
+        if isStale { log.notice("new bookmark is already stale") }
+        guard resolved.startAccessingSecurityScopedResource() else {
+            log.error("new bookmark grants no security-scoped access")
+            throw StoreAccessError.bookmarkFailed
+        }
+        defer { resolved.stopAccessingSecurityScopedResource() }
+        // A real read through the resolved URL, not just a granted access.
+        do {
+            _ = try FileManager.default.contentsOfDirectory(atPath: resolved.path)
+        } catch {
+            logFailure("new bookmark can't read the folder", error)
+            throw StoreAccessError.bookmarkFailed
+        }
     }
 
     private static func makeBookmark(_ url: URL) throws -> Data {

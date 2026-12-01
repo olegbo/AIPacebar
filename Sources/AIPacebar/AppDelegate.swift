@@ -22,7 +22,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        apply(store.loadLayout() ?? Self.defaultLayout())
+        let saved = store.loadLayout()
+        apply(saved ?? Self.defaultLayout())
+        #if !AIPACEBAR_APP_STORE
+        if saved == nil, !layout.providers.contains(.codex) { addCodexIfShellFindsIt() }
+        #endif
 
         // Common modes keep the timers firing while a menu is open.
         timers = [
@@ -51,13 +55,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if AIPACEBAR_APP_STORE
         return BarLayout(providers: [.codex], stacked: false)
         #else
-        let hasCodex = CodexLocator().locate() != nil
+        // Runs on the main thread at launch, so only quick checks are made here: the well-known
+        // paths and the path the shell reported on an earlier launch. The slow shell lookup
+        // follows in the background (addCodexIfShellFindsIt).
+        return defaultLayout(hasCodex: CodexLocator.shared.locateWithoutShell() != nil)
+        #endif
+    }
+
+    #if !AIPACEBAR_APP_STORE
+    /// The shell answered that there is no Codex: stop asking on every refresh. Running the
+    /// user's shell profile again and again for someone who only uses Claude is not acceptable.
+    /// Refresh in the menu asks again.
+    private var shellSaidNoCodex = false
+
+    private static func defaultLayout(hasCodex: Bool) -> BarLayout {
         let hasClaudeSnapshot = FileManager.default.isReadableFile(atPath: ClaudeUsageClient.defaultSnapshotURL.path)
         var providers: Set<ProviderID> = hasCodex ? [.codex] : [.claude]
         if hasClaudeSnapshot { providers.insert(.claude) }
         return BarLayout(providers: providers, stacked: false)
-        #endif
     }
+
+    /// Codex installed outside the well-known paths (nvm, volta, asdf) is only found by asking
+    /// the login shell, which can take seconds. Done off the main thread so launch isn't held up.
+    private func addCodexIfShellFindsIt() {
+        Task.detached(priority: .utility) { [weak self] in
+            do {
+                if try await CodexLocator.shared.locateInBackground() != nil {
+                    await self?.applyDefaultLayoutWithCodex()
+                } else {
+                    await self?.stopLookingForCodex()
+                }
+            } catch {
+                // The shell gave no answer this time; a later refresh asks again.
+            }
+        }
+    }
+
+    private func stopLookingForCodex() {
+        shellSaidNoCodex = true
+    }
+
+    private func applyDefaultLayoutWithCodex() {
+        // apply() rebuilds the pills, and a pill removed under its open menu takes the menu with
+        // it. The default run-loop mode isn't active while a menu is tracking, so this waits
+        // until the menu is closed.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated {
+                // The user may have chosen a layout while the shell was starting; theirs wins.
+                guard let self, self.store.loadLayout() == nil, !self.layout.providers.contains(.codex) else { return }
+                self.apply(AppDelegate.defaultLayout(hasCodex: true))
+            }
+        }
+    }
+    #endif
 
     private func client(for provider: ProviderID) -> UsageProvider {
         #if AIPACEBAR_APP_STORE
@@ -100,6 +150,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func refreshAll() {
         states.values.forEach { $0.refresh() }
+        #if !AIPACEBAR_APP_STORE
+        // The launch-time shell lookup may have timed out; try again while the layout is still
+        // the automatic one, until the shell gives a definite answer. The locator spaces out
+        // repeated attempts.
+        if !shellSaidNoCodex, store.loadLayout() == nil, !layout.providers.contains(.codex) { addCodexIfShellFindsIt() }
+        #endif
     }
 
     private func tick() {
@@ -183,7 +239,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return item
     }
 
-    @objc private func refreshClicked() { refreshAll() }
+    @objc private func refreshClicked() {
+        #if !AIPACEBAR_APP_STORE
+        // The user may have just installed Codex: don't answer from a remembered "not found".
+        CodexLocator.shared.forgetMiss()
+        shellSaidNoCodex = false
+        #endif
+        refreshAll()
+    }
 
     #if AIPACEBAR_APP_STORE
     @objc private func openPrivacyPolicy() {
@@ -273,7 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 apply(chosen)
                 if selection == .connectedWithoutSnapshot { warnNoClaudeSnapshot() }
             } catch {
-                presentStoreError(error, title: language.text("Could not connect the Claude folder", "Не удалось подключить папку Claude"))
+                presentStoreError(error, title: language.text("Could not connect the Claude folder", "Не удалось подключить папку Claude"),
+                                  hint: language.text("Try again or choose the AIPacebar folder once more.",
+                                                      "Повторите попытку или выберите папку AIPacebar ещё раз."))
             }
         }
     }
@@ -294,7 +359,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 apply(chosen)
             } catch {
                 if !(error is CancellationError), !Task.isCancelled {
-                    presentStoreError(error, title: language.text("Could not sign in to Codex", "Не удалось войти в Codex"))
+                    presentStoreError(error, title: language.text("Could not sign in to Codex", "Не удалось войти в Codex"),
+                                      hint: language.text("Try again in a moment.", "Повторите попытку чуть позже."))
                 }
             }
         }
@@ -338,7 +404,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 apply(layout)
             } catch {
                 if !(error is CancellationError), !Task.isCancelled {
-                    presentStoreError(error, title: language.text("Could not sign out of Codex", "Не удалось выйти из Codex"))
+                    presentStoreError(error, title: language.text("Could not sign out of Codex", "Не удалось выйти из Codex"),
+                                      hint: language.text("Try again in a moment.", "Повторите попытку чуть позже."))
                 }
             }
         }
@@ -373,12 +440,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.runModal()
     }
 
-    private func presentStoreError(_ error: Error, title: String) {
+    /// `hint` is shown for system errors, whose own text is raw and may be in another language.
+    private func presentStoreError(_ error: Error, title: String, hint: String) {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = title
-        // Other errors (bookmarks, the picker) carry their own localized explanation.
-        alert.informativeText = (error as? UsageClientError)?.description(language: language) ?? error.localizedDescription
+        switch error {
+        case let error as UsageClientError:
+            alert.informativeText = error.description(language: language)
+        case let error as StoreAccessError:
+            alert.informativeText = error.description(language: language)
+        default:
+            logFailure("store action failed", error)
+            alert.informativeText = hint
+        }
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
@@ -392,7 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 try SMAppService.mainApp.register()
             }
         } catch {
-            log.error("login item toggle failed: \(String(describing: error), privacy: .public)")
+            logFailure("login item toggle failed", error)
             let alert = NSAlert()
             alert.messageText = language.text("Could not change launch at login", "Не удалось изменить автозапуск")
             alert.informativeText = language.text("You can manage login items in System Settings.",

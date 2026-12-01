@@ -25,12 +25,34 @@ enum StoreCrashReporting {
                 event.breadcrumbs = nil
                 event.message = nil
                 event.extra = nil
+                event.tags = nil
                 for exception in event.exceptions ?? [] {
                     exception.value = exception.type
+                    exception.mechanism?.desc = nil
+                    exception.mechanism?.data = nil
+                    stripPaths(exception.stacktrace)
+                }
+                for thread in event.threads ?? [] {
+                    stripPaths(thread.stacktrace)
+                }
+                // Image paths can run through the home folder and so carry the account name.
+                // Symbolication uses the image's debug ID and address, not its path.
+                for image in event.debugMeta ?? [] {
+                    image.codeFile = image.codeFile.map(lastPathComponent)
                 }
                 return event
             }
         }
+    }
+
+    private static func stripPaths(_ stacktrace: SentryStacktrace?) {
+        for frame in stacktrace?.frames ?? [] {
+            frame.package = frame.package.map(lastPathComponent)
+        }
+    }
+
+    private static func lastPathComponent(_ path: String) -> String {
+        (path as NSString).lastPathComponent
     }
 }
 #endif

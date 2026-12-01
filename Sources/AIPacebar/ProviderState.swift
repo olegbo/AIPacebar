@@ -4,6 +4,23 @@ import UsageCore
 
 let log = Logger(subsystem: "dev.oleg.aipacebar", category: "app")
 
+/// Logs a failure in a form that can be diagnosed from a user's log without exposing the user.
+/// Free text (system descriptions, Codex server messages) can contain paths with the user's
+/// name or an account email, so it stays private; only names, domains and codes are public.
+func logFailure(_ context: String, _ error: Error) {
+    switch error {
+    case UsageClientError.codex(let message):
+        log.error("\(context, privacy: .public): UsageClientError.codex \(message, privacy: .private)")
+    case let error as UsageClientError:
+        // The other cases carry no payload, so the case name is all there is.
+        log.error("\(context, privacy: .public): UsageClientError.\(String(describing: error), privacy: .public)")
+    default:
+        let nsError = error as NSError
+        let underlying = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError).map { " <- \($0.domain) \($0.code)" } ?? ""
+        log.error("\(context, privacy: .public): \(String(reflecting: type(of: error)), privacy: .public) \(nsError.domain, privacy: .public) \(nsError.code, privacy: .public)\(underlying, privacy: .public) \(String(describing: error), privacy: .private)")
+    }
+}
+
 /// One provider's weekly limit: fetching, error state and the texts shown for it.
 @MainActor
 final class ProviderState {
@@ -41,9 +58,11 @@ final class ProviderState {
                 lastFetch = Date()
                 log.info("\(self.provider.rawValue, privacy: .public): \(window.utilization, privacy: .public)% used")
             } catch {
+                // A cancelled fetch belongs to a state that is being replaced: not a failure.
+                if error is CancellationError || Task.isCancelled { return }
                 lastError = (error as? UsageClientError)?.description(language: language)
                     ?? language.text("Could not load provider data.", "Не удалось загрузить данные провайдера.")
-                log.error("\(self.provider.rawValue, privacy: .public) fetch failed: \(String(describing: error), privacy: .public)")
+                logFailure("\(self.provider.rawValue) fetch failed", error)
             }
             onChange?()
         }
