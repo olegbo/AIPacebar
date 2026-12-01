@@ -39,5 +39,5 @@ if [[ ! -e "$helper/codex-app-server" || "$cache/$arm.tar.gz" -nt "$helper/codex
     mv -f "$unpack/codex-app-server" "$helper/"
 fi
 xcrun lipo "$helper/codex-app-server" -verify_arch arm64 x86_64
-./scripts/build-icons.sh
+./scripts/build-icons.sh --catalog-only
 xcodegen generate

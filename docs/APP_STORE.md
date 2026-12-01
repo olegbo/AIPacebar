@@ -9,6 +9,7 @@
 - Support: <https://github.com/olegbo/AIPacebar/issues>
 - Privacy policy: <https://github.com/olegbo/AIPacebar/blob/main/docs/PRIVACY.md>
 - The app uses Russian only if Russian is the first preferred language in macOS. Otherwise it uses English.
+- App Privacy: **Diagnostics → Crash Data**, for **App Functionality**, not linked to the user and not used for tracking.
 
 ## English (U.S.)
 

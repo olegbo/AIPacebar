@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(item(liveLayout == nil ? language.text("Demo Mode", "Демо-режим") : language.text("Exit Demo Mode", "Выйти из демо"), #selector(toggleDemo)))
         menu.addItem(item(language.text("Open Setup…", "Окно подключения…"), #selector(showWelcome)))
+        menu.addItem(item(language.text("Privacy Policy", "Политика конфиденциальности"), #selector(openPrivacyPolicy)))
         menu.addItem(.separator())
         #endif
         let login = item(language.text("Launch at Login", "Запускать при входе"), #selector(toggleLoginItem))
@@ -183,6 +184,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func refreshClicked() { refreshAll() }
+
+    #if AIPACEBAR_APP_STORE
+    @objc private func openPrivacyPolicy() {
+        if let url = URL(string: "https://github.com/olegbo/AIPacebar/blob/main/docs/PRIVACY.md") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+    #endif
 
     @objc private func layoutClicked(_ sender: NSMenuItem) {
         let options = BarLayout.options

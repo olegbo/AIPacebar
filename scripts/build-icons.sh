@@ -3,6 +3,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+catalog_only=false
+if [[ "${1:-}" == --catalog-only ]]; then
+    catalog_only=true
+    shift
+fi
 OUT="${1:-$ROOT/build/icons}"
 ICONSET="$OUT/AIPacebar.iconset"
 CATALOG="$OUT/Assets.xcassets"
@@ -32,4 +37,6 @@ printf '{"info":{"author":"xcode","version":1}}\n' > "$CATALOG/Contents.json"
     done
     printf '\n],"info":{"author":"xcode","version":1}}\n'
 } > "$APPICON/Contents.json"
-iconutil -c icns "$ICONSET" -o "$OUT/AIPacebar.icns"
+if ! $catalog_only; then
+    iconutil -c icns "$ICONSET" -o "$OUT/AIPacebar.icns"
+fi

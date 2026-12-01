@@ -32,7 +32,15 @@ APPLE_TEAM_ID=XCM3V46RCT ./scripts/archive-store.sh
 APPLE_TEAM_ID=XCM3V46RCT ./scripts/export-store.sh
 ```
 
-Последние команды требуют входа в Xcode и доступа к личной Apple Developer Team. Для экспорта Xcode использует профиль Mac App Store, Apple Distribution и Mac Installer Distribution. Скрипты не отправляют приложение в Apple. Ожидаемые результаты — `build/AIPacebar.xcarchive` и `build/store-export/AIPacebar.pkg`.
+Последние команды требуют входа в Xcode или командного API-ключа App Store Connect с доступом к личной Apple Developer Team. Для API-ключа задайте `ASC_KEY_PATH`, `ASC_KEY_ID` и `ASC_ISSUER_ID`. Для экспорта Xcode использует профиль Mac App Store, Apple Distribution и Mac Installer Distribution. Скрипты не отправляют приложение в Apple. Ожидаемые результаты — `build/AIPacebar.xcarchive` и `build/store-export/AIPacebar.pkg`.
+
+При сборке для публикации задайте `SENTRY_DSN` из Client Keys проекта `aipacebar` и следующий свободный `APP_BUILD_NUMBER` в App Store Connect. Без DSN архив можно собрать для локальной проверки, но отчёты о сбоях отправляться не будут. После архивации перед экспортом загрузите символы того же архива:
+
+```bash
+# SENTRY_AUTH_TOKEN заранее загрузить из хранилища секретов.
+SENTRY_URL=https://sentry.olegb.dev SENTRY_ORG=sentryolegbdev SENTRY_PROJECT=aipacebar \
+  ./scripts/upload-store-symbols.sh
+```
 
 Перед отправкой:
 
