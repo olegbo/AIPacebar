@@ -72,7 +72,6 @@ public struct CodexUsageClient: UsageProvider {
                 }
                 group.addTask {
                     try await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                    // Killing the server also frees a write stuck on a server that stopped reading.
                     session.close(timedOut: true)
                     throw UsageClientError.timeout
                 }
@@ -158,6 +157,10 @@ final class AppServerSession: @unchecked Sendable {
             DispatchQueue.global().asyncAfter(deadline: .now() + 3) { continuation.finish() }
         }
         try process.run()
+        // Writes never wait (see send). Only this end of the pipe is affected, not the
+        // server's reading end.
+        let writeEnd = input.fileHandleForWriting.fileDescriptor
+        _ = fcntl(writeEnd, F_SETFL, fcntl(writeEnd, F_GETFL) | O_NONBLOCK)
 
         let buffer = LineBuffer()
         output.fileHandleForReading.readabilityHandler = { handle in
@@ -239,15 +242,28 @@ final class AppServerSession: @unchecked Sendable {
     private func send(_ message: [String: Any]) throws {
         var data = try JSONSerialization.data(withJSONObject: message, options: .withoutEscapingSlashes)
         data.append(0x0A)
-        // No lock here: a write blocked on a server that stopped reading must not hold up
-        // `close()`, whose terminate is what unblocks it (the write then fails with EPIPE).
-        do {
-            try input.fileHandleForWriting.write(contentsOf: data)
-        } catch {
-            // A write the timeout cut short is a timeout, not a broken pipe.
+        // The write end is non-blocking, so this never waits. A blocking write to a server
+        // that stopped reading could last forever: killing the server doesn't free it while
+        // a child of a `codex` wrapper still holds the pipe. The requests are far smaller than
+        // the pipe's buffer, so a full pipe (EAGAIN) only means nobody is reading.
+        let descriptor = input.fileHandleForWriting.fileDescriptor
+        var offset = 0
+        while offset < data.count {
+            let written = data.withUnsafeBytes { bytes in
+                write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+            }
+            if written > 0 {
+                offset += written
+                continue
+            }
+            let code = errno
+            if written < 0, code == EINTR { continue }
             closeLock.lock()
             defer { closeLock.unlock() }
-            throw timedOut ? UsageClientError.timeout : error
+            // After the timeout closed the session, its error is the one to report.
+            if timedOut { throw UsageClientError.timeout }
+            if code == EAGAIN { throw UsageClientError.codexNoResponse }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
     }
 }

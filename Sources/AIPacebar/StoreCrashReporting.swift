@@ -48,6 +48,8 @@ enum StoreCrashReporting {
     private static func stripPaths(_ stacktrace: SentryStacktrace?) {
         for frame in stacktrace?.frames ?? [] {
             frame.package = frame.package.map(lastPathComponent)
+            // A source path from a local build runs through the builder's home folder.
+            frame.fileName = frame.fileName.map(lastPathComponent)
         }
     }
 

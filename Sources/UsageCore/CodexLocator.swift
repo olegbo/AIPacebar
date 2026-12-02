@@ -58,6 +58,7 @@ public struct CodexLocator: Sendable {
     private let rememberedPathKey: String?
     private let shellEnvironment: [String: String]?
     private let cache = ShellLookupCache()
+    private let background = SharedLookup()
 
     /// `shell`, `shellTimeout` and `shellEnvironment` exist for tests; the app uses the defaults.
     /// `rememberedPathKey` is the UserDefaults key under which a shell-found path is kept.
@@ -132,7 +133,9 @@ public struct CodexLocator: Sendable {
                 once.wait(with: continuation)
                 // Nobody is waiting for the answer of a cancelled request: don't start a shell.
                 guard !Task.isCancelled else { return once.resume(nil) }
-                DispatchQueue.global(qos: .utility).async { once.resume(lookUp()) }
+                // One lookup for all who wait: each caller with a thread of its own would sit
+                // blocked on the cache's lock for as long as a slow shell takes.
+                background.join(once) { lookUp() }
             }
         } onCancel: {
             once.resume(nil)
@@ -353,6 +356,33 @@ private final class ShellLookupCache: @unchecked Sendable {
         finished += 1
         forgetLock.unlock()
         return answer
+    }
+}
+
+/// Runs one lookup at a time on a Dispatch queue and hands its answer to everyone who asked
+/// while it ran. A waiter that was cancelled meanwhile has been answered already and ignores it.
+private final class SharedLookup: @unchecked Sendable {
+    private let lock = NSLock()
+    /// nil while no lookup is running.
+    private var waiters: [ResumeOnce<CodexLocator.Answer?>]?
+
+    func join(_ waiter: ResumeOnce<CodexLocator.Answer?>, lookUp: @escaping @Sendable () -> CodexLocator.Answer) {
+        lock.lock()
+        if waiters != nil {
+            waiters?.append(waiter)
+            lock.unlock()
+            return
+        }
+        waiters = [waiter]
+        lock.unlock()
+        DispatchQueue.global(qos: .utility).async {
+            let answer = lookUp()
+            self.lock.lock()
+            let waiting = self.waiters ?? []
+            self.waiters = nil
+            self.lock.unlock()
+            waiting.forEach { $0.resume(answer) }
+        }
     }
 }
 
