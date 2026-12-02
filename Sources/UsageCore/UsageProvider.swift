@@ -97,6 +97,15 @@ public struct BarLayout: Equatable, Sendable {
         self.stacked = stacked && self.providers.count > 1
     }
 
+    /// Decision: the one rule for the layout nobody has chosen yet. Codex found: Codex, plus
+    /// Claude only if its snapshot exists. No Codex: Claude, snapshot or not, since one pill
+    /// must always be there.
+    public static func automatic(hasCodex: Bool, hasClaudeSnapshot: Bool) -> BarLayout {
+        var providers: Set<ProviderID> = hasCodex ? [.codex] : [.claude]
+        if hasClaudeSnapshot { providers.insert(.claude) }
+        return BarLayout(providers: providers, stacked: false)
+    }
+
     public static var options: [BarLayout] {
         let all = Set(ProviderID.allCases)
         return ProviderID.allCases.map { BarLayout(providers: [$0], stacked: false) }

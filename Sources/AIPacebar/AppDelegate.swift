@@ -83,14 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// count its missing answer twice.
     private var runningCodexSearchRound: Int?
 
-    /// Decision: the one rule for the automatic layout, used at launch and when the background
-    /// search finds Codex mid-session, so the bar never differs between the two. Codex found:
-    /// Codex, plus Claude only if its snapshot exists. No Codex: Claude.
+    /// Used at launch and when the background search finds Codex mid-session, so the bar never
+    /// differs between the two. The rule itself is BarLayout.automatic.
     private static func defaultLayout(hasCodex: Bool) -> BarLayout {
         let hasClaudeSnapshot = FileManager.default.isReadableFile(atPath: ClaudeUsageClient.defaultSnapshotURL.path)
-        var providers: Set<ProviderID> = hasCodex ? [.codex] : [.claude]
-        if hasClaudeSnapshot { providers.insert(.claude) }
-        return BarLayout(providers: providers, stacked: false)
+        return .automatic(hasCodex: hasCodex, hasClaudeSnapshot: hasClaudeSnapshot)
     }
 
     /// Codex installed outside the well-known paths (nvm, volta, asdf) is only found by asking

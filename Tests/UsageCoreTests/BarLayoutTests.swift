@@ -29,4 +29,13 @@ import Testing
         #expect(layout.providers == [.claude, .codex])
         #expect(BarLayout(providers: [.codex], stacked: true).stacked == false)
     }
+
+    @Test func automaticLayoutFollowsWhatIsInstalled() {
+        #expect(BarLayout.automatic(hasCodex: false, hasClaudeSnapshot: false).providers == [.claude])
+        #expect(BarLayout.automatic(hasCodex: false, hasClaudeSnapshot: true).providers == [.claude])
+        // A Claude pill without a snapshot would only show an error next to a working Codex.
+        #expect(BarLayout.automatic(hasCodex: true, hasClaudeSnapshot: false).providers == [.codex])
+        #expect(BarLayout.automatic(hasCodex: true, hasClaudeSnapshot: true).providers == [.claude, .codex])
+        #expect(!BarLayout.automatic(hasCodex: true, hasClaudeSnapshot: true).stacked)
+    }
 }

@@ -255,6 +255,78 @@ import Testing
         }
     }
 
+    /// A UserDefaults key of its own for one test, removed afterwards.
+    private func withRememberedPathKey(_ run: (String) throws -> Void) rethrows {
+        let key = "test.codex.shellFoundPath.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        try run(key)
+    }
+
+    @Test func rememberedBinaryOutlivesAShellThatNoLongerHasItOnPath() throws {
+        try withFakeShell("echo '\(CodexLocator.answerMarker)'") { shell, codex, _ in
+            try withRememberedPathKey { key in
+                UserDefaults.standard.set(codex.path, forKey: key)
+                let locator = CodexLocator(candidates: [], shell: shell, rememberedPathKey: key)
+                #expect(locator.lookUp() == .found(codex))
+                #expect(UserDefaults.standard.string(forKey: key) == codex.path)
+            }
+        }
+    }
+
+    @Test func rememberedPathIsForgottenOnceTheBinaryIsGone() throws {
+        try withFakeShell("echo '\(CodexLocator.answerMarker)'") { shell, codex, _ in
+            try withRememberedPathKey { key in
+                UserDefaults.standard.set(codex.path, forKey: key)
+                try FileManager.default.removeItem(at: codex)
+                let locator = CodexLocator(candidates: [], shell: shell, rememberedPathKey: key)
+                #expect(locator.lookUp() == .notFound)
+                #expect(UserDefaults.standard.string(forKey: key) == nil)
+            }
+        }
+    }
+
+    @Test func shellAnswerReplacesTheRememberedPath() throws {
+        try withFakeShell("echo '\(CodexLocator.answerMarker)$CODEX'") { shell, codex, _ in
+            try withRememberedPathKey { key in
+                // Another executable that is still there, as an old node version would be.
+                UserDefaults.standard.set(shell.path, forKey: key)
+                let locator = CodexLocator(candidates: [], shell: shell, rememberedPathKey: key)
+                #expect(locator.lookUp() == .found(codex))
+                #expect(UserDefaults.standard.string(forKey: key) == codex.path)
+            }
+        }
+    }
+
+    @Test func rememberedPathStandsInForAShellThatHangs() throws {
+        try withFakeShell("sleep 30") { shell, codex, _ in
+            try withRememberedPathKey { key in
+                UserDefaults.standard.set(codex.path, forKey: key)
+                let locator = CodexLocator(candidates: [], shell: shell, shellTimeout: 1, rememberedPathKey: key)
+                #expect(locator.locateWithoutShell() == codex)
+                #expect(locator.lookUp() == .found(codex))
+            }
+        }
+    }
+
+    @Test func askingAgainDuringALookupDoesNotRestartIt() throws {
+        // Each of the two shell runs takes a second, so the request below lands mid-lookup.
+        try withFakeShell("sleep 1\necho '\(CodexLocator.answerMarker)'") { shell, _, runs in
+            let locator = CodexLocator(candidates: [], shell: shell)
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global().async {
+                _ = locator.lookUp()
+                done.signal()
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+            locator.askShellAgain()
+            #expect(done.wait(timeout: .now() + 20) == .success)
+            // The answer of the lookup that was running is kept: no third and fourth launch.
+            #expect(locator.lookUp() == .notFound)
+            #expect(launches(runs) == 2)
+            #expect(locator.shellLookupsFinished == 1)
+        }
+    }
+
     @Test func returnsNilWhenNothingFound() {
         let missing = URL(fileURLWithPath: "/nonexistent/codex")
         #expect(CodexLocator(candidates: [missing], useLoginShell: false).locate() == nil)
