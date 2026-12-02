@@ -33,6 +33,7 @@ public enum UsageClientError: LocalizedError, Equatable {
     case claudeFolderUnavailable
     case noWeeklyLimit
     case codexNotInstalled
+    case codexLookupFailed
     case codexInvalidLoginURL
     case codexSignInFailed
     case codexBrowserFailed
@@ -64,6 +65,9 @@ public enum UsageClientError: LocalizedError, Equatable {
         case .codexNotInstalled:
             return language.text("Codex CLI not found. Install it with `brew install codex`.",
                                  "Codex CLI не найден. Установите его: `brew install codex`.")
+        case .codexLookupFailed:
+            return language.text("Could not check for Codex CLI: the shell did not answer. Choose Refresh to try again.",
+                                 "Не удалось проверить, установлен ли Codex CLI: оболочка не ответила. Нажмите «Обновить», чтобы повторить.")
         case .codexInvalidLoginURL:
             return language.text("The Codex sign-in address is invalid.", "Некорректный адрес входа в Codex.")
         case .codexSignInFailed:
@@ -91,6 +95,15 @@ public struct BarLayout: Equatable, Sendable {
     public init(providers: Set<ProviderID>, stacked: Bool) {
         self.providers = ProviderID.allCases.filter(providers.contains)
         self.stacked = stacked && self.providers.count > 1
+    }
+
+    /// Decision: the one rule for the layout nobody has chosen yet. Codex found: Codex, plus
+    /// Claude only if its snapshot exists. No Codex: Claude, snapshot or not, since one pill
+    /// must always be there.
+    public static func automatic(hasCodex: Bool, hasClaudeSnapshot: Bool) -> BarLayout {
+        var providers: Set<ProviderID> = hasCodex ? [.codex] : [.claude]
+        if hasClaudeSnapshot { providers.insert(.claude) }
+        return BarLayout(providers: providers, stacked: false)
     }
 
     public static var options: [BarLayout] {
