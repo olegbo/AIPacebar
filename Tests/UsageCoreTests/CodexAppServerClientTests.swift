@@ -152,8 +152,21 @@ import Testing
     /// `runs` gets one line per launch.
     private func withFakeShell(_ body: String, _ run: (_ shell: URL, _ codex: URL, _ runs: URL) throws -> Void) throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shell-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
+        let (shell, codex, runs) = try makeFakeShell(body, in: dir)
+        try run(shell, codex, runs)
+    }
+
+    /// The same for tests that wait on async code.
+    private func withFakeShellAsync(_ body: String, _ run: (_ shell: URL, _ codex: URL, _ runs: URL) async throws -> Void) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shell-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (shell, codex, runs) = try makeFakeShell(body, in: dir)
+        try await run(shell, codex, runs)
+    }
+
+    private func makeFakeShell(_ body: String, in dir: URL) throws -> (shell: URL, codex: URL, runs: URL) {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let codex = dir.appendingPathComponent("codex")
         let runs = dir.appendingPathComponent("runs")
         let shell = dir.appendingPathComponent("shell")
@@ -163,7 +176,7 @@ import Testing
         for file in [codex, shell] {
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
         }
-        try run(shell, codex, runs)
+        return (shell, codex, runs)
     }
 
     private func launches(_ runs: URL) -> Int {
@@ -342,6 +355,56 @@ import Testing
             #expect(launches(runs) == 1)
             #expect(locator.shellLookupsFinished == 1)
         }
+    }
+
+    @Test func backgroundLookupsAtTheSameTimeShareOneShellRun() async throws {
+        try await withFakeShellAsync("sleep 1\necho '\(CodexLocator.answerMarker)$CODEX'") { shell, codex, runs in
+            let locator = CodexLocator(candidates: [], shell: shell)
+            let paths = try await withThrowingTaskGroup(of: String?.self) { group in
+                for _ in 0..<5 {
+                    group.addTask { try await locator.locateInBackground()?.path }
+                }
+                var paths: [String?] = []
+                for try await path in group { paths.append(path) }
+                return paths
+            }
+            // Everyone who asked gets the answer, from a single shell launch.
+            #expect(paths == Array(repeating: codex.path as String?, count: 5))
+            #expect(launches(runs) == 1)
+            #expect(locator.shellLookupsFinished == 1)
+        }
+    }
+
+    @Test func cancelledBackgroundLookupReturnsAtOnceAndLeavesTheOthersWaiting() async throws {
+        try await withFakeShellAsync("sleep 3\necho '\(CodexLocator.answerMarker)$CODEX'") { shell, codex, runs in
+            let locator = CodexLocator(candidates: [], shell: shell)
+            let patient = Task { try await locator.locateInBackground()?.path }
+            let impatient = Task { try await locator.locateInBackground()?.path }
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let cancelledAt = Date()
+            impatient.cancel()
+            await #expect(throws: CancellationError.self) { try await impatient.value }
+            // Not held until the shell is done.
+            #expect(Date().timeIntervalSince(cancelledAt) < 1.5)
+            #expect(try await patient.value == codex.path)
+            #expect(launches(runs) == 1)
+        }
+    }
+
+    @Test func writeToAServerThatStoppedReadingFailsInsteadOfHanging() async throws {
+        let exe = FileManager.default.temporaryDirectory.appendingPathComponent("deaf-codex-\(UUID().uuidString)")
+        try Data("#!/bin/sh\nsleep 30\n".utf8).write(to: exe)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
+        defer { try? FileManager.default.removeItem(at: exe) }
+        let session = try AppServerSession(executable: exe)
+        defer { session.close() }
+        // Far more than a pipe holds, to a server that never reads: a blocking write would
+        // wait here for the whole `sleep 30` and beyond.
+        let started = Date()
+        await #expect(throws: UsageClientError.codexNoResponse) {
+            _ = try await session.request(id: 1, method: "test", params: ["blob": String(repeating: "a", count: 1_000_000)])
+        }
+        #expect(Date().timeIntervalSince(started) < 5)
     }
 
     @Test func returnsNilWhenNothingFound() {
