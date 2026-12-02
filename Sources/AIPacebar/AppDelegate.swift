@@ -58,14 +58,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Runs on the main thread at launch, so only quick checks are made here: the well-known
         // paths and the path the shell reported on an earlier launch. The slow shell lookup
         // follows in the background (addCodexIfShellFindsIt).
-        return defaultLayout(hasCodex: CodexLocator.shared.locateWithoutShell() != nil)
+        if CodexLocator.shared.locateInKnownPlaces() != nil { return defaultLayout(hasCodex: true) }
+        // Codex known only from an earlier shell lookup: the same pills as on the launch that
+        // found it (applyDefaultLayoutWithCodex adds Codex and keeps Claude), so the bar
+        // doesn't change between launches without the user doing anything.
+        let withoutCodex = defaultLayout(hasCodex: false)
+        guard CodexLocator.shared.locateWithoutShell() != nil else { return withoutCodex }
+        return BarLayout(providers: Set(withoutCodex.providers + [.codex]), stacked: false)
         #endif
     }
 
     #if !AIPACEBAR_APP_STORE
-    /// The automatic search for Codex has ended for now: the shell said there is none, or gave
-    /// no answer several times in a row. Running the user's shell profile again and again for
-    /// someone who only uses Claude is not acceptable. Refresh in the menu starts it again.
+    /// The automatic search for Codex has ended for this session: the shell said there is none,
+    /// or gave no answer several times in a row. Running the user's shell profile again and
+    /// again for someone who only uses Claude is not acceptable. Only Refresh in the menu or a
+    /// relaunch starts it again; the locator's 30-minute retry of a miss applies to a Codex
+    /// pill that is shown, not to this search.
     private var codexSearchStopped = false
     private var unansweredCodexSearches = 0
     private static let maxUnansweredCodexSearches = 3
@@ -277,7 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func refreshClicked() {
         #if !AIPACEBAR_APP_STORE
-        // The user may have just installed or moved Codex: don't answer from memory.
+        // The user may have just installed Codex: don't answer "not found" from memory.
+        // (A path that was found and still works is kept; see askShellAgain.)
         CodexLocator.shared.askShellAgain()
         restartCodexSearch()
         #endif

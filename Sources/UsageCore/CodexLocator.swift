@@ -72,6 +72,11 @@ public struct CodexLocator: Sendable {
         knownCandidate() ?? rememberedPath()
     }
 
+    /// The well-known install paths only, without the path remembered from the shell.
+    public func locateInKnownPlaces() -> URL? {
+        knownCandidate()
+    }
+
     private func knownCandidate() -> URL? {
         candidates.first { Self.isExecutable($0.path) }
     }
@@ -132,8 +137,10 @@ public struct CodexLocator: Sendable {
         }
     }
 
-    /// Makes the next lookup ask the shell again, whatever it said before. For a refresh the
-    /// user asked for, e.g. right after installing Codex or moving it.
+    /// Makes the next lookup ask the shell again unless it already has a path that still
+    /// works. For a refresh the user asked for, e.g. right after installing Codex. A found,
+    /// working path is kept: asking again would run the user's profile on every click only to
+    /// get an answer that is no better.
     public func askShellAgain() {
         cache.forget()
     }
@@ -278,7 +285,8 @@ private final class ShellLookupCache: @unchecked Sendable {
     }
 
     /// Takes effect at the next `value` call. If a lookup is running right now, its answer
-    /// (started before the request) is dropped too, and the shell is asked once more.
+    /// (started before the request) is dropped too, and the shell is asked once more. A found
+    /// path is never dropped while it stays executable.
     func forget() {
         forgetLock.lock()
         forgetRequested = true
@@ -299,7 +307,7 @@ private final class ShellLookupCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if takeForgetRequest() {
-            entry = nil
+            if case .found = entry?.answer {} else { entry = nil }
             unknownsInARow = 0
         }
         if let entry {

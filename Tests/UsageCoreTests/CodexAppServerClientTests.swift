@@ -238,6 +238,23 @@ import Testing
         }
     }
 
+    @Test func askingAgainKeepsAFoundPathAndDropsAMiss() throws {
+        try withFakeShell("echo '\(CodexLocator.answerMarker)$CODEX'") { shell, codex, runs in
+            let locator = CodexLocator(candidates: [], shell: shell)
+            #expect(locator.locate()?.path == codex.path)
+            locator.askShellAgain()
+            #expect(locator.locate()?.path == codex.path)
+            #expect(launches(runs) == 1)
+        }
+        try withFakeShell("echo '\(CodexLocator.answerMarker)'") { shell, _, runs in
+            let locator = CodexLocator(candidates: [], shell: shell)
+            #expect(locator.lookUp() == .notFound)
+            locator.askShellAgain()
+            #expect(locator.lookUp() == .notFound)
+            #expect(launches(runs) == 4)
+        }
+    }
+
     @Test func returnsNilWhenNothingFound() {
         let missing = URL(fileURLWithPath: "/nonexistent/codex")
         #expect(CodexLocator(candidates: [missing], useLoginShell: false).locate() == nil)
