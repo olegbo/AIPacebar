@@ -24,7 +24,12 @@ public struct CodexLocator: Sendable {
     ///   its export is set up.
     /// - The remembered path is a hint, not the answer. It decides the layout at launch and
     ///   stands in when the shell gives no answer; otherwise the shell is asked once per app
-    ///   session and wins, so a Codex moved to another place (a new node version) is picked up.
+    ///   session and wins, so a Codex moved to another place (a new node version) is picked up
+    ///   at the next launch.
+    /// - Within a session a found path is kept while it stays executable, Refresh included
+    ///   (see askShellAgain). A second Codex installed elsewhere while the old one still works
+    ///   is therefore used only after a relaunch; asking the shell on every Refresh instead
+    ///   would run the user's profile each time for an answer that almost never changes.
     public static let shared = CodexLocator(rememberedPathKey: "codex.shellFoundPath")
 
     /// How long "the shell found nothing" is trusted. Decision: long, not short. Every lookup

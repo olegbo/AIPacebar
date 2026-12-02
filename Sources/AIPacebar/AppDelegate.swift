@@ -192,8 +192,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         redrawAll()
     }
 
-    private func refreshAll() {
-        states.values.forEach { $0.refresh() }
+    /// - Parameter restart: true for a refresh the user asked for; see ProviderState.refresh.
+    private func refreshAll(restart: Bool = false) {
+        states.values.forEach { $0.refresh(restart: restart) }
         #if !AIPACEBAR_APP_STORE
         // The launch-time shell lookup may have timed out; try again while the layout is still
         // the automatic one, until the shell gives a definite answer. The locator spaces out
@@ -290,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CodexLocator.shared.askShellAgain()
         restartCodexSearch()
         #endif
-        refreshAll()
+        refreshAll(restart: true)
     }
 
     #if AIPACEBAR_APP_STORE

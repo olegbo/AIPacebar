@@ -241,7 +241,14 @@ final class AppServerSession: @unchecked Sendable {
         data.append(0x0A)
         // No lock here: a write blocked on a server that stopped reading must not hold up
         // `close()`, whose terminate is what unblocks it (the write then fails with EPIPE).
-        try input.fileHandleForWriting.write(contentsOf: data)
+        do {
+            try input.fileHandleForWriting.write(contentsOf: data)
+        } catch {
+            // A write the timeout cut short is a timeout, not a broken pipe.
+            closeLock.lock()
+            defer { closeLock.unlock() }
+            throw timedOut ? UsageClientError.timeout : error
+        }
     }
 }
 

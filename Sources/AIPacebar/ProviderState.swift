@@ -34,6 +34,8 @@ final class ProviderState {
     private var lastFetch: Date?
     private var lastAttempt: Date?
     private var inFlight: Task<Void, Never>?
+    /// Tells the current fetch from one that was replaced and is still winding down.
+    private var fetchID = 0
 
     var provider: ProviderID { client.provider }
 
@@ -46,20 +48,31 @@ final class ProviderState {
     }
 
     /// Skips the call while a fetch is running so a slow response can't overwrite a newer one.
-    func refresh() {
+    /// - Parameter restart: for a refresh the user asked for. A running fetch is dropped and a
+    ///   new one started, so the click isn't lost while a fetch waits on a slow shell lookup and
+    ///   then fails with "choose Refresh".
+    func refresh(restart: Bool = false) {
+        if restart {
+            inFlight?.cancel()
+            inFlight = nil
+        }
         guard inFlight == nil else { return }
         lastAttempt = Date()
+        fetchID += 1
+        let id = fetchID
         inFlight = Task {
-            defer { inFlight = nil }
+            defer { if fetchID == id { inFlight = nil } }
             do {
                 let window = try await client.fetchWeekly()
+                // Replaced while it ran: the newer fetch reports instead.
+                guard fetchID == id else { return }
                 weekly = window
                 lastError = nil
                 lastFetch = Date()
                 log.info("\(self.provider.rawValue, privacy: .public): \(window.utilization, privacy: .public)% used")
             } catch {
                 // A cancelled fetch belongs to a state that is being replaced: not a failure.
-                if error is CancellationError || Task.isCancelled { return }
+                if error is CancellationError || Task.isCancelled || fetchID != id { return }
                 lastError = (error as? UsageClientError)?.description(language: language)
                     ?? language.text("Could not load provider data.", "Не удалось загрузить данные провайдера.")
                 logFailure("\(self.provider.rawValue) fetch failed", error)
