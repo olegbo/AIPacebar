@@ -69,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var codexSearchStopped = false
     private var unansweredCodexSearches = 0
     private static let maxUnansweredCodexSearches = 3
+    /// The shell run behind the last counted missing answer. After a failure the locator
+    /// repeats its cached "no answer" for a while without asking the shell; those repeats are
+    /// not new attempts and must not use up the limit.
+    private var lastCountedShellLookup: Int?
     /// Bumped by Refresh. A search started before the click reports into an older round and is
     /// ignored, so it can't stop the search the click has just restarted.
     private var codexSearchRound = 0
@@ -108,7 +112,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func codexSearchEnded(round: Int, answered: Bool) {
         if runningCodexSearchRound == round { runningCodexSearchRound = nil }
         guard round == codexSearchRound else { return }
-        if !answered { unansweredCodexSearches += 1 }
+        if !answered {
+            let shellLookup = CodexLocator.shared.shellLookupsFinished
+            guard shellLookup != lastCountedShellLookup else { return }
+            lastCountedShellLookup = shellLookup
+            unansweredCodexSearches += 1
+        }
         if answered || unansweredCodexSearches >= Self.maxUnansweredCodexSearches { codexSearchStopped = true }
     }
 
@@ -116,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         codexSearchRound += 1
         codexSearchStopped = false
         unansweredCodexSearches = 0
+        lastCountedShellLookup = nil
     }
 
     private func applyDefaultLayoutWithCodex() {

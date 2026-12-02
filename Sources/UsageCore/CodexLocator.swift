@@ -138,6 +138,13 @@ public struct CodexLocator: Sendable {
         cache.forget()
     }
 
+    /// How many times the shell has been asked so far (cached answers don't count). Lets a
+    /// caller that limits its attempts tell a new "no answer" from the cached one repeated
+    /// during the pause after a failure. Never blocks.
+    public var shellLookupsFinished: Int {
+        cache.lookupsFinished
+    }
+
     /// `isExecutableFile` alone is also true for a folder one may enter.
     fileprivate static func isExecutable(_ path: String) -> Bool {
         var isDirectory: ObjCBool = false
@@ -177,7 +184,7 @@ public struct CodexLocator: Sendable {
         case notFound
         /// The shell exited without printing the answer line.
         case noAnswer
-        /// The shell timed out or could not be started or read.
+        /// The shell could not be started, or timed out before printing the answer line.
         case failed
     }
 
@@ -221,17 +228,23 @@ public struct CodexLocator: Sendable {
             // Known limit: only the shell is killed. A program the profile started and left
             // hanging stays; Process can't put the shell in its own group to kill them together.
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            return .failed
+            // The answer may be in the file all the same: the command runs before ~/.zlogout
+            // and exit traps, and a shell that hangs there has already answered.
+            return answer(in: outputURL) ?? .failed
         }
-        guard let data = try? Data(contentsOf: outputURL) else { return .failed }
-
         // No marker line means the command never ran (the profile failed, or replaced the shell
         // with `exec fish`), which says nothing about Codex.
+        return answer(in: outputURL) ?? .noAnswer
+    }
+
+    /// The answer the shell wrote, or nil when the file has no answer line (or can't be read).
+    private func answer(in outputURL: URL) -> ShellRun? {
+        guard let data = try? Data(contentsOf: outputURL) else { return nil }
         let marked = String(decoding: data, as: UTF8.self)
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .last { $0.hasPrefix(Self.answerMarker) }
-        guard let marked else { return .noAnswer }
+        guard let marked else { return nil }
         let path = String(marked.dropFirst(Self.answerMarker.count))
         guard path.hasPrefix("/"), Self.isExecutable(path) else { return .notFound }
         return .found(URL(fileURLWithPath: path))
@@ -255,6 +268,14 @@ private final class ShellLookupCache: @unchecked Sendable {
     /// for `lock`, which is held for the length of a shell lookup.
     private let forgetLock = NSLock()
     private var forgetRequested = false
+    /// Under `forgetLock` too, for the same reason: read from the main thread.
+    private var finished = 0
+
+    var lookupsFinished: Int {
+        forgetLock.lock()
+        defer { forgetLock.unlock() }
+        return finished
+    }
 
     /// Takes effect at the next `value` call. If a lookup is running right now, its answer
     /// (started before the request) is dropped too, and the shell is asked once more.
@@ -290,6 +311,9 @@ private final class ShellLookupCache: @unchecked Sendable {
             }
         }
         let answer = lookUp()
+        forgetLock.lock()
+        finished += 1
+        forgetLock.unlock()
         switch answer {
         case .found:
             unknownsInARow = 0

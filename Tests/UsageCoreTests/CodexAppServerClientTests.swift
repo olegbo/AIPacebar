@@ -218,6 +218,26 @@ import Testing
         }
     }
 
+    @Test func answerOfAShellThatHangsOnExitIsUsed() throws {
+        // As with a ~/.zlogout that never returns: the answer is printed, then the shell hangs.
+        try withFakeShell("echo '\(CodexLocator.answerMarker)$CODEX'\nsleep 30") { shell, codex, _ in
+            let started = Date()
+            #expect(CodexLocator(candidates: [], shell: shell, shellTimeout: 1).locate()?.path == codex.path)
+            #expect(Date().timeIntervalSince(started) < 10)
+        }
+    }
+
+    @Test func cachedNoAnswerIsNotANewShellLookup() throws {
+        try withFakeShell("sleep 30") { shell, _, _ in
+            let locator = CodexLocator(candidates: [], shell: shell, shellTimeout: 1)
+            #expect(locator.shellLookupsFinished == 0)
+            #expect(locator.lookUp() == .unknown)
+            #expect(locator.lookUp() == .unknown)
+            // The second answer came from the cache, during the pause after the failure.
+            #expect(locator.shellLookupsFinished == 1)
+        }
+    }
+
     @Test func returnsNilWhenNothingFound() {
         let missing = URL(fileURLWithPath: "/nonexistent/codex")
         #expect(CodexLocator(candidates: [missing], useLoginShell: false).locate() == nil)
