@@ -83,8 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// count its missing answer twice.
     private var runningCodexSearchRound: Int?
 
-    /// Used at launch and when the background search finds Codex mid-session, so the bar never
-    /// differs between the two. The rule itself is BarLayout.automatic.
+    /// The automatic layout as computed at launch; the rule itself is BarLayout.automatic.
+    /// Mid-session it is only ever added to (see applyDefaultLayoutWithCodex).
     private static func defaultLayout(hasCodex: Bool) -> BarLayout {
         let hasClaudeSnapshot = FileManager.default.isReadableFile(atPath: ClaudeUsageClient.defaultSnapshotURL.path)
         return .automatic(hasCodex: hasCodex, hasClaudeSnapshot: hasClaudeSnapshot)
@@ -138,10 +138,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 // The user may have chosen a layout while the shell was starting; theirs wins.
                 guard let self, self.store.loadLayout() == nil, !self.layout.providers.contains(.codex) else { return }
-                // The same layout the next launch will compute. A Claude pill without a
-                // snapshot goes now rather than silently at the next launch; it comes back by
-                // itself on the launch after its export is set up, or at once from the menu.
-                self.apply(Self.defaultLayout(hasCodex: true))
+                // Decision: mid-session Codex is added to what is shown and nothing is taken
+                // away; the next launch computes the automatic layout afresh and may then drop
+                // a Claude pill that has no snapshot. Both alternatives were tried and are
+                // worse: removing the pill now takes it away while the user may be setting up
+                // its export, and keeping Claude at every launch shows Codex-only users an
+                // error pill for good. A different bar after a relaunch is the lesser evil.
+                let shown = Set(self.layout.providers)
+                self.apply(BarLayout(providers: shown.union(Self.defaultLayout(hasCodex: true).providers),
+                                     stacked: self.layout.stacked))
             }
         }
     }

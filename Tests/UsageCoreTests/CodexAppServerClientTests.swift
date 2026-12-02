@@ -205,10 +205,25 @@ import Testing
         }
     }
 
-    @Test func interactiveShellWithoutAnswerKeepsThePlainNo() throws {
+    @Test func interactiveShellWithoutAnswerIsNotANo() throws {
         // Plain run: "no codex". Interactive run: no marker at all, as after `exec fish`.
+        // ~/.zshrc never got to say where codex is, so the plain "no" isn't the last word.
         try withFakeShell("case \"$1\" in -ilc) exit 0 ;; esac\necho '\(CodexLocator.answerMarker)'") { shell, _, _ in
-            #expect(CodexLocator(candidates: [], shell: shell).lookUp() == .notFound)
+            #expect(CodexLocator(candidates: [], shell: shell).lookUp() == .unknown)
+        }
+    }
+
+    @Test func timedOutShellTakesItsChildrenWithIt() throws {
+        // The "profile" starts a program that outlives it; `kill -0` on its pid tells whether
+        // it is still there after the shell was given up.
+        let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent("child-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: pidFile) }
+        try withFakeShell("sleep 60 &\necho $! > '\(pidFile.path)'\nsleep 30") { shell, _, _ in
+            #expect(CodexLocator(candidates: [], shell: shell, shellTimeout: 1).lookUp() == .unknown)
+            let text = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            let child = try #require(pid_t(text))
+            Thread.sleep(forTimeInterval: 0.5)
+            #expect(kill(child, 0) == -1)
         }
     }
 

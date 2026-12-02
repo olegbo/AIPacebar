@@ -186,13 +186,13 @@ public struct CodexLocator: Sendable {
         switch ask(shellFlags: "-ilc") {
         case .found(let url): return .found(url)
         case .notFound: return .notFound
-        // The shell ran to the end without getting to the command. Usually that is a ~/.zshrc
-        // ending in `exec fish`, which doesn't take back the plain shell's "no codex". A path
-        // remembered from an earlier run survives this anyway (see lookUp).
-        case .noAnswer: return .notFound
-        // A timeout is different: ~/.zshrc is where nvm and the like put codex on PATH, and
-        // it never finished, so the plain shell's "no" proves nothing.
-        case .failed: return .unknown
+        // Decision: no answer from this run is "unknown", whether the shell timed out or ran
+        // to the end without getting to the command (`exec tmux` or an error early in
+        // ~/.zshrc). ~/.zshrc is where nvm and the like put codex on PATH, so the plain
+        // shell's "no" proves nothing, and "not installed" would be a wrong claim. The price:
+        // a user whose ~/.zshrc always replaces the shell sees "the shell did not answer"
+        // instead; with the pill hidden the search gives up after a few tries.
+        case .noAnswer, .failed: return .unknown
         }
     }
 
@@ -212,46 +212,69 @@ public struct CodexLocator: Sendable {
         // process a profile script started has exited, which may be never.
         let outputURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("aipacebar-codex-path-\(UUID().uuidString)")
-        guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
-              let output = try? FileHandle(forWritingTo: outputURL) else { return .failed }
-        defer {
-            try? output.close()
-            try? FileManager.default.removeItem(at: outputURL)
-        }
+        defer { try? FileManager.default.removeItem(at: outputURL) }
 
-        let process = Process()
-        process.executableURL = shell
-        if let shellEnvironment { process.environment = shellEnvironment }
         // `whence -p` looks only at PATH; `command -v` would report an alias or function
         // named codex from ~/.zshrc instead of the binary. The answer is printed after a marker
         // (empty when there is no codex), because profile scripts print lines of their own,
         // before the command (banners) and after it (~/.zlogout).
-        process.arguments = [shellFlags, "print -r -- \"\(Self.answerMarker)$(whence -p codex)\""]
-        // A profile that waits for input gets end-of-file instead of hanging.
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-        do {
-            try process.run()
-        } catch {
-            return .failed
+        let command = "print -r -- \"\(Self.answerMarker)$(whence -p codex)\""
+        guard let pid = spawnShell([shell.path, shellFlags, command], outputPath: outputURL.path) else { return .failed }
+
+        let deadline = Date().addingTimeInterval(shellTimeout)
+        var status: Int32 = 0
+        while true {
+            let result = waitpid(pid, &status, WNOHANG)
+            if result == pid { break }
+            if result < 0, errno != EINTR { return .failed }
+            if Date() >= deadline {
+                // The whole group: the shell and whatever its profile started and left hanging.
+                // SIGKILL, not SIGTERM: an interactive zsh ignores SIGTERM and would stay behind.
+                // The shell hasn't been waited for yet, so its pid can't belong to anyone else.
+                kill(-pid, SIGKILL)
+                kill(pid, SIGKILL)
+                while waitpid(pid, &status, 0) < 0, errno == EINTR {}
+                // The answer may be in the file all the same: the command runs before ~/.zlogout
+                // and exit traps, and a shell that hangs there has already answered.
+                return answer(in: outputURL) ?? .failed
+            }
+            usleep(20_000)
         }
-        guard exited.wait(timeout: .now() + shellTimeout) == .success else {
-            // SIGKILL, not terminate(): an interactive zsh ignores SIGTERM and would stay behind.
-            // Only while the shell still runs: once it has exited, its pid may belong to
-            // another process.
-            // Known limit: only the shell is killed. A program the profile started and left
-            // hanging stays; Process can't put the shell in its own group to kill them together.
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            // The answer may be in the file all the same: the command runs before ~/.zlogout
-            // and exit traps, and a shell that hangs there has already answered.
-            return answer(in: outputURL) ?? .failed
-        }
+        // After a normal exit the group is left alone: what the profile started on purpose
+        // (an agent, a daemon) must keep running.
         // No marker line means the command never ran (the profile failed, or replaced the shell
         // with `exec fish`), which says nothing about Codex.
         return answer(in: outputURL) ?? .noAnswer
+    }
+
+    /// Starts the shell in a process group of its own, so a timeout can kill it together with
+    /// the programs its profile started (Process can't do that). stdin is /dev/null, so a
+    /// profile that waits for input gets end-of-file instead of hanging; stdout goes to the file.
+    private func spawnShell(_ arguments: [String], outputPath: String) -> pid_t? {
+        var actions: posix_spawn_file_actions_t?
+        guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        var attributes: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attributes) == 0 else { return nil }
+        defer { posix_spawnattr_destroy(&attributes) }
+
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, outputPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+        posix_spawnattr_setpgroup(&attributes, 0)
+        // CLOEXEC_DEFAULT: the shell gets the three descriptors above and none of the app's.
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+
+        let environment = shellEnvironment ?? ProcessInfo.processInfo.environment
+        let argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
+        let envp: [UnsafeMutablePointer<CChar>?] = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        var pid: pid_t = 0
+        guard posix_spawn(&pid, arguments[0], &actions, &attributes, argv, envp) == 0 else { return nil }
+        return pid
     }
 
     /// The answer the shell wrote, or nil when the file has no answer line (or can't be read).
