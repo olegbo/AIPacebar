@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Only this app signs its isolated Codex home in or out, so checking at launch and
     /// updating after those actions keeps it current.
     private var codexSignedIn: Bool?
+    private var codexSignInCheck: Task<Void, Never>?
     private var liveLayout: BarLayout?
     private var welcomeWindow: NSWindow?
     #endif
@@ -48,11 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in self?.refreshAll() }
         }
         #if AIPACEBAR_APP_STORE
-        Task { @MainActor [weak self] in
-            let signedIn = try? await StoreAccess.codexClient.isSignedIn()
-            // A sign-in or sign-out finished meanwhile already set the fresher value.
-            if let self, self.codexSignedIn == nil { self.codexSignedIn = signedIn }
-        }
+        checkCodexSignInIfUnknown()
         if !UserDefaults.standard.bool(forKey: "store.welcomeShown") {
             UserDefaults.standard.set(true, forKey: "store.welcomeShown")
             showWelcome()
@@ -186,7 +183,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         for provider in newLayout.providers where states[provider] == nil {
             let state = ProviderState(client: client(for: provider))
-            state.onChange = { [weak self] in self?.redrawAll() }
+            state.onChange = { [weak self, weak state] in
+                #if AIPACEBAR_APP_STORE
+                // Live Codex data proves a signed-in account, whatever the launch check said
+                // (it may have failed). Demo data proves nothing.
+                // Only the state in use: one dropped by a sign-out may still report a late answer.
+                if let self, let state, self.states[.codex] === state, state.hasFreshData, self.liveLayout == nil {
+                    self.codexSignedIn = true
+                }
+                #endif
+                self?.redrawAll()
+            }
             states[provider] = state
             state.refresh()
         }
@@ -203,6 +210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// - Parameter restart: true for a refresh the user asked for; see ProviderState.refresh.
     private func refreshAll(restart: Bool = false) {
         states.values.forEach { $0.refresh(restart: restart) }
+        #if AIPACEBAR_APP_STORE
+        checkCodexSignInIfUnknown()
+        #endif
         #if !AIPACEBAR_APP_STORE
         // The launch-time shell lookup may have timed out; try again while the layout is still
         // the automatic one, until the shell gives a definite answer. The locator spaces out
@@ -218,6 +228,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         #endif
     }
+
+    #if AIPACEBAR_APP_STORE
+    /// Asks Codex whether an account is signed in, until one check has succeeded. A failed
+    /// check (busy system, wake from sleep) must not leave the menu without "Sign out" for the
+    /// whole session, so it is repeated with the regular refreshes.
+    private func checkCodexSignInIfUnknown() {
+        guard codexSignedIn == nil, codexSignInCheck == nil else { return }
+        codexSignInCheck = Task { @MainActor [weak self] in
+            let signedIn = try? await StoreAccess.codexClient.isSignedIn()
+            guard let self else { return }
+            self.codexSignInCheck = nil
+            // A sign-in or sign-out finished meanwhile already set the fresher value.
+            if self.codexSignedIn == nil { self.codexSignedIn = signedIn }
+        }
+    }
+    #endif
 
     private func tick() {
         states.values.forEach { $0.refreshIfExpired(minInterval: Self.redrawInterval) }

@@ -24,14 +24,11 @@ public struct SettingsStore {
         let end = defaults.object(forKey: Key.end) as? Int ?? fallback.endMinute
         let days = (defaults.array(forKey: Key.days) as? [Int]).map(Set.init) ?? fallback.workdays
         // A schedule with equal hours saved by an older version (no marker) had no working
-        // time at all, and the pace then followed the calendar through all seven days. Now
-        // equal hours are a 24-hour shift on the chosen days only, which would change that
-        // user's pace. Round the clock on every day is the same as the calendar, so the old
-        // meaning is kept, and the menu shows what is actually in effect.
-        if start == end, !defaults.bool(forKey: Key.equalHoursAreFullDay) {
-            return WorkSchedule(startMinute: start, endMinute: end, workdays: Set(1...7))
-        }
-        return WorkSchedule(startMinute: start, endMinute: end, workdays: days)
+        // time at all, and the pace then followed the calendar. Now equal hours are a 24-hour
+        // shift on the chosen days, which would change that user's pace, so the old meaning
+        // is kept until they edit the schedule. The chosen days are loaded as they are.
+        let legacy = start == end && !defaults.bool(forKey: Key.equalHoursAreFullDay)
+        return WorkSchedule(startMinute: start, endMinute: end, workdays: days, hasNoWorkingTime: legacy)
     }
 
     public func saveSchedule(_ schedule: WorkSchedule) {

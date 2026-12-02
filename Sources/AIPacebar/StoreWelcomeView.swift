@@ -8,14 +8,16 @@ final class StoreWelcomeView: NSView {
     private let codexButton: NSButton
     private let claudeButton: NSButton
 
-    /// Connected providers get a disabled "connected" button instead of a second sign-in offer.
+    /// A signed-in Codex gets a disabled "connected" button instead of a second sign-in offer.
+    /// The Claude button stays enabled: a stored folder may have stopped working (moved,
+    /// permission revoked), and choosing it again is the only fix.
     func update(inDemo: Bool, codexConnected: Bool, claudeConnected: Bool) {
         codexButton.title = codexConnected
             ? language.text("Codex Connected", "Codex подключён") : language.text("Sign in to Codex…", "Войти в Codex…")
         claudeButton.title = claudeConnected
-            ? language.text("Claude Connected", "Claude подключён") : language.text("Connect Claude…", "Подключить Claude…")
+            ? language.text("Change Claude Folder…", "Сменить папку Claude…") : language.text("Connect Claude…", "Подключить Claude…")
         codexButton.isEnabled = !inDemo && !codexConnected
-        claudeButton.isEnabled = !inDemo && !claudeConnected
+        claudeButton.isEnabled = !inDemo
     }
 
     init(icon: NSImage, target: AnyObject, demo: Selector, codex: Selector, claude: Selector,

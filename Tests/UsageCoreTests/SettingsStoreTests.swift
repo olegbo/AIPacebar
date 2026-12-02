@@ -36,13 +36,24 @@ import Testing
             defaults.set([2, 3, 4, 5, 6], forKey: "work.days")
             let store = SettingsStore(defaults: defaults)
             let loaded = store.loadSchedule()
-            #expect(loaded == WorkSchedule(startMinute: 600, endMinute: 600, workdays: Set(1...7)))
-            // Round the clock on every day: all of a week is working time, as with the calendar.
+            // The chosen days survive; only the meaning of the equal hours is the old one.
+            #expect(loaded.workdays == [2, 3, 4, 5, 6])
+            #expect(loaded.hasNoWorkingTime)
+            #expect(!loaded.isRoundTheClock)
+            // No working time, so the pace falls back to the calendar, as before the upgrade.
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = TimeZone(identifier: "UTC")!
             let start = Date(timeIntervalSince1970: 1_800_000_000)
-            let week: TimeInterval = 7 * 24 * 3600
-            #expect(loaded.workingSeconds(from: start, to: start + week, calendar: calendar) == week)
+            #expect(loaded.workingSeconds(from: start, to: start + 7 * 24 * 3600, calendar: calendar) == 0)
+
+            // An edit is a new choice: the days are kept and the old meaning is gone for good.
+            let edited = loaded.replacing(endMinute: 18 * 60)
+            #expect(edited == WorkSchedule(startMinute: 600, endMinute: 18 * 60, workdays: [2, 3, 4, 5, 6]))
+            store.saveSchedule(loaded.togglingWorkday(7))
+            let reloaded = store.loadSchedule()
+            #expect(reloaded.workdays == [2, 3, 4, 5, 6, 7])
+            #expect(!reloaded.hasNoWorkingTime)
+            #expect(reloaded.isRoundTheClock)
         }
     }
 

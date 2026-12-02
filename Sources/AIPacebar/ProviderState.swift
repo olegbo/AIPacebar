@@ -38,6 +38,8 @@ final class ProviderState {
     private var fetchID = 0
 
     var provider: ProviderID { client.provider }
+    /// The last fetch succeeded.
+    var hasFreshData: Bool { weekly != nil && lastError == nil }
 
     init(client: UsageProvider) {
         self.client = client
@@ -112,7 +114,9 @@ final class ProviderState {
     /// How old the numbers are. For Claude this is when the status line last wrote the snapshot,
     /// not when the app re-read it, so a stale export is visible.
     private func updatedLine() -> String? {
-        guard let updated = weekly?.updatedAt ?? lastFetch else { return nil }
+        // Claude without a file date gets no line: the time of the app's own re-read would say
+        // "just now" about a snapshot that may be days old.
+        guard let updated = weekly?.updatedAt ?? (provider == .claude ? nil : lastFetch) else { return nil }
         return Formatting.updatedAgo(Date().timeIntervalSince(updated), language: language)
     }
 

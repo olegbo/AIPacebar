@@ -247,7 +247,7 @@ public struct CodexLocator: Sendable {
         return answer(in: outputURL) ?? .noAnswer
     }
 
-    /// Starts the shell in a process group of its own, so a timeout can kill it together with
+    /// Starts the shell in a session and process group of its own, so a timeout can kill it together with
     /// the programs its profile started (Process can't do that). stdin is /dev/null, so a
     /// profile that waits for input gets end-of-file instead of hanging; stdout goes to the file.
     private func spawnShell(_ arguments: [String], outputPath: String) -> pid_t? {
@@ -261,9 +261,12 @@ public struct CodexLocator: Sendable {
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_addopen(&actions, 1, outputPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
         posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-        posix_spawnattr_setpgroup(&attributes, 0)
+        // SETSID: a session of its own, which is also a process group of its own (what the
+        // timeout kills). A group alone is not enough: started from a terminal, an interactive
+        // zsh in a background group of that terminal's session is stopped as soon as it
+        // touches the tty, and would sit there until the timeout.
         // CLOEXEC_DEFAULT: the shell gets the three descriptors above and none of the app's.
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
 
         let environment = shellEnvironment ?? ProcessInfo.processInfo.environment
         let argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]

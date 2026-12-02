@@ -7,13 +7,19 @@ public struct WorkSchedule: Equatable, Sendable {
     public let startMinute: Int
     public let endMinute: Int
     public let workdays: Set<Int>
+    /// True only for a schedule with equal hours saved by a version in which that meant "no
+    /// working time": the pace then follows the calendar (see WeekProgress.workFraction).
+    /// Kept so an upgrade doesn't change that user's pace; any edit of the schedule clears it,
+    /// and equal hours then mean a 24-hour shift on the chosen days.
+    public let hasNoWorkingTime: Bool
 
     public static let standard = WorkSchedule(startMinute: 10 * 60, endMinute: 19 * 60, workdays: [2, 3, 4, 5, 6])
 
-    public init(startMinute: Int, endMinute: Int, workdays: Set<Int>) {
+    public init(startMinute: Int, endMinute: Int, workdays: Set<Int>, hasNoWorkingTime: Bool = false) {
         self.startMinute = max(0, min(startMinute, 24 * 60))
         self.endMinute = max(0, min(endMinute, 24 * 60))
         self.workdays = workdays.filter { (1...7).contains($0) }
+        self.hasNoWorkingTime = hasNoWorkingTime && self.startMinute == self.endMinute
     }
 
     /// Working interval crosses midnight, e.g. 22:00-02:00.
@@ -21,7 +27,7 @@ public struct WorkSchedule: Equatable, Sendable {
 
     /// A 24-hour shift: same start and end (e.g. 10:00-10:00), or 00:00-24:00.
     public var isRoundTheClock: Bool {
-        endMinute == startMinute || (startMinute == 0 && endMinute == 24 * 60)
+        !hasNoWorkingTime && (endMinute == startMinute || (startMinute == 0 && endMinute == 24 * 60))
     }
 
     public func replacing(startMinute: Int? = nil, endMinute: Int? = nil) -> WorkSchedule {
@@ -37,7 +43,7 @@ public struct WorkSchedule: Equatable, Sendable {
 
     /// Seconds of working time inside `[from, to)`.
     public func workingSeconds(from: Date, to: Date, calendar: Calendar) -> TimeInterval {
-        guard to > from, !workdays.isEmpty else { return 0 }
+        guard to > from, !workdays.isEmpty, !hasNoWorkingTime else { return 0 }
 
         // Start one day earlier so an overnight shift that began yesterday is counted.
         var day = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: from))!
@@ -73,6 +79,13 @@ public struct WorkSchedule: Equatable, Sendable {
         let midnight = calendar.startOfDay(for: shifted)
         let rest = minute % minutesPerDay
         if rest == 0 { return midnight }
-        return calendar.date(bySettingHour: rest / 60, minute: rest % 60, second: 0, of: midnight)
+        // Where clocks change at midnight (Beirut, Havana) the day starts at 01:00 and a time
+        // like 00:30 doesn't exist: the lookup then fails or lands on another day. Such a time
+        // is counted as that many minutes into the day instead, so the day isn't lost.
+        if let time = calendar.date(bySettingHour: rest / 60, minute: rest % 60, second: 0, of: midnight),
+           time >= midnight, calendar.isDate(time, inSameDayAs: midnight) {
+            return time
+        }
+        return midnight.addingTimeInterval(TimeInterval(rest * 60))
     }
 }
