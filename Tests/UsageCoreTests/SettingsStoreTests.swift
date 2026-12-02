@@ -28,6 +28,33 @@ import Testing
         }
     }
 
+    @Test func equalHoursSavedByOlderVersionKeepTheCalendarPace() {
+        withFreshDefaults { defaults in
+            // As an older version wrote it: 10:00-10:00 on weekdays, no marker.
+            defaults.set(600, forKey: "work.startMinute")
+            defaults.set(600, forKey: "work.endMinute")
+            defaults.set([2, 3, 4, 5, 6], forKey: "work.days")
+            let store = SettingsStore(defaults: defaults)
+            let loaded = store.loadSchedule()
+            #expect(loaded == WorkSchedule(startMinute: 600, endMinute: 600, workdays: Set(1...7)))
+            // Round the clock on every day: all of a week is working time, as with the calendar.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: "UTC")!
+            let start = Date(timeIntervalSince1970: 1_800_000_000)
+            let week: TimeInterval = 7 * 24 * 3600
+            #expect(loaded.workingSeconds(from: start, to: start + week, calendar: calendar) == week)
+        }
+    }
+
+    @Test func equalHoursSavedByThisVersionKeepTheChosenDays() {
+        withFreshDefaults { defaults in
+            let store = SettingsStore(defaults: defaults)
+            let schedule = WorkSchedule(startMinute: 600, endMinute: 600, workdays: [2, 3, 4, 5, 6])
+            store.saveSchedule(schedule)
+            #expect(store.loadSchedule() == schedule)
+        }
+    }
+
     @Test func layoutIsUnsetByDefault() {
         withFreshDefaults { defaults in
             #expect(SettingsStore(defaults: defaults).loadLayout() == nil)

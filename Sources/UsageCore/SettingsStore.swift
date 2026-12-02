@@ -6,6 +6,8 @@ public struct SettingsStore {
         static let start = "work.startMinute"
         static let end = "work.endMinute"
         static let days = "work.days"
+        /// Written with every schedule saved since equal hours came to mean a 24-hour shift.
+        static let equalHoursAreFullDay = "work.equalHoursAreFullDay"
         static let providers = "providers.enabled"
         static let stacked = "bar.stacked"
     }
@@ -21,6 +23,14 @@ public struct SettingsStore {
         let start = defaults.object(forKey: Key.start) as? Int ?? fallback.startMinute
         let end = defaults.object(forKey: Key.end) as? Int ?? fallback.endMinute
         let days = (defaults.array(forKey: Key.days) as? [Int]).map(Set.init) ?? fallback.workdays
+        // A schedule with equal hours saved by an older version (no marker) had no working
+        // time at all, and the pace then followed the calendar through all seven days. Now
+        // equal hours are a 24-hour shift on the chosen days only, which would change that
+        // user's pace. Round the clock on every day is the same as the calendar, so the old
+        // meaning is kept, and the menu shows what is actually in effect.
+        if start == end, !defaults.bool(forKey: Key.equalHoursAreFullDay) {
+            return WorkSchedule(startMinute: start, endMinute: end, workdays: Set(1...7))
+        }
         return WorkSchedule(startMinute: start, endMinute: end, workdays: days)
     }
 
@@ -28,6 +38,7 @@ public struct SettingsStore {
         defaults.set(schedule.startMinute, forKey: Key.start)
         defaults.set(schedule.endMinute, forKey: Key.end)
         defaults.set(schedule.workdays.sorted(), forKey: Key.days)
+        defaults.set(true, forKey: Key.equalHoursAreFullDay)
     }
 
     /// `nil` until the user picks a layout, so the app can choose one by what is installed.

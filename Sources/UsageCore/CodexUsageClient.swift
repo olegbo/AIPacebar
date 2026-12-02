@@ -134,7 +134,9 @@ final class AppServerSession: @unchecked Sendable {
     private let lineContinuation: AsyncStream<String>.Continuation
     private var lines: AsyncStream<String>.Iterator
 
-    init(executable: URL, launch: CodexLaunch = .external) throws {
+    /// - Parameter quietExitGrace: how long after a clean exit of the launched process a line
+    ///   of output is waited for before the session is taken as over. Shorter in tests.
+    init(executable: URL, launch: CodexLaunch = .external, quietExitGrace: TimeInterval = 10) throws {
         // A crashed server must surface as a write error, not kill the whole app with SIGPIPE.
         signal(SIGPIPE, SIG_IGN)
         let (stream, continuation) = AsyncStream<String>.makeStream()
@@ -164,11 +166,24 @@ final class AppServerSession: @unchecked Sendable {
         // Only when its stray child keeps the pipe open does that never come; then the failed
         // exit ends the stream itself. The pause is long so that the readability handler has
         // surely delivered the server's last lines (its error reply) first.
-        // A clean exit does not: `codex` may be a launcher that starts the real server in the
-        // background and exits, and that server keeps answering through the same pipe.
+        // Decision for a clean exit: `codex` may be a launcher that starts the real server in
+        // the background and exits, and that server keeps answering through the same pipe, so
+        // a clean exit alone ends nothing. But if not a single line has ever arrived by
+        // `quietExitGrace` after it, nobody is serving: without this a stray child holding the
+        // pipe would keep a sign-in waiting for its whole 15 minutes. A launched server shows
+        // itself by answering `initialize`, sent at the very start; once it has said anything
+        // it may stay silent for as long as it likes (a sign-in waits for minutes).
+        // Not covered: a server that answered and then exited cleanly, leaving a child on the
+        // pipe. That looks the same as a launcher's server waiting, and is left to the timeout.
+        let received = LineCount()
         process.terminationHandler = { process in
-            guard process.terminationReason == .uncaughtSignal || process.terminationStatus != 0 else { return }
-            DispatchQueue.global().asyncAfter(deadline: .now() + 3) { continuation.finish() }
+            if process.terminationReason == .uncaughtSignal || process.terminationStatus != 0 {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 3) { continuation.finish() }
+                return
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + quietExitGrace) {
+                if received.value == 0 { continuation.finish() }
+            }
         }
         try process.run()
         // Writes never wait (see send). Only this end of the pipe is affected, not the
@@ -183,7 +198,10 @@ final class AppServerSession: @unchecked Sendable {
             var bytes = [UInt8](repeating: 0, count: 64 * 1024)
             let count = read(handle.fileDescriptor, &bytes, bytes.count)
             if count > 0 {
-                for line in buffer.append(Data(bytes[0..<count])) { continuation.yield(line) }
+                for line in buffer.append(Data(bytes[0..<count])) {
+                    received.add()
+                    continuation.yield(line)
+                }
                 return
             }
             // Interrupted or nothing to read after all: the handler is called again.
@@ -280,6 +298,24 @@ final class AppServerSession: @unchecked Sendable {
             if code == EAGAIN { throw UsageClientError.codexNoResponse }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
+    }
+}
+
+/// Counts the lines the server has sent, to tell a pipe nobody serves from a live one.
+private final class LineCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func add() {
+        lock.lock()
+        count += 1
+        lock.unlock()
     }
 }
 

@@ -422,6 +422,39 @@ import Testing
         }
     }
 
+    private func fakeCodex(script: String) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("fake-codex-\(UUID().uuidString)")
+        try Data(("#!/bin/sh\n" + script + "\n").utf8).write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    @Test func cleanExitWithAStrayChildOnThePipeEndsTheSession() async throws {
+        // The server exits 0 without a word; its child keeps the output pipe open.
+        let exe = try fakeCodex(script: "sleep 30 &\nexit 0")
+        defer { try? FileManager.default.removeItem(at: exe) }
+        let session = try AppServerSession(executable: exe, quietExitGrace: 1)
+        defer { session.close() }
+        let started = Date()
+        await #expect(throws: UsageClientError.codexNoResponse) {
+            _ = try await session.request(id: 1, method: "initialize", params: [:])
+        }
+        #expect(Date().timeIntervalSince(started) < 10)
+    }
+
+    @Test func serverLeftBehindByALauncherKeepsAnsweringAfterTheGracePeriod() async throws {
+        // The launcher exits 0 at once; the server it started answers the first request soon
+        // and the second only after the grace period has long passed.
+        let server = "read -r line; echo '{\"id\":1,\"result\":{}}'; read -r line; sleep 3; echo '{\"id\":2,\"result\":{}}'"
+        // `<&0`: a background job in sh would otherwise get /dev/null for its input.
+        let exe = try fakeCodex(script: "( \(server) ) <&0 &\nexit 0")
+        defer { try? FileManager.default.removeItem(at: exe) }
+        let session = try AppServerSession(executable: exe, quietExitGrace: 1)
+        defer { session.close() }
+        _ = try await session.request(id: 1, method: "initialize", params: [:])
+        _ = try await session.request(id: 2, method: "later", params: [:])
+    }
+
     @Test func writeToAServerThatStoppedReadingFailsInsteadOfHanging() async throws {
         let exe = FileManager.default.temporaryDirectory.appendingPathComponent("deaf-codex-\(UUID().uuidString)")
         try Data("#!/bin/sh\nsleep 30\n".utf8).write(to: exe)
