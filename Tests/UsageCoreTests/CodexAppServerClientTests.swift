@@ -267,7 +267,7 @@ import Testing
             try withRememberedPathKey { key in
                 UserDefaults.standard.set(codex.path, forKey: key)
                 let locator = CodexLocator(candidates: [], shell: shell, rememberedPathKey: key)
-                #expect(locator.lookUp() == .found(codex))
+                #expect(locator.locate()?.path == codex.path)
                 #expect(UserDefaults.standard.string(forKey: key) == codex.path)
             }
         }
@@ -291,7 +291,7 @@ import Testing
                 // Another executable that is still there, as an old node version would be.
                 UserDefaults.standard.set(shell.path, forKey: key)
                 let locator = CodexLocator(candidates: [], shell: shell, rememberedPathKey: key)
-                #expect(locator.lookUp() == .found(codex))
+                #expect(locator.locate()?.path == codex.path)
                 #expect(UserDefaults.standard.string(forKey: key) == codex.path)
             }
         }
@@ -302,8 +302,8 @@ import Testing
             try withRememberedPathKey { key in
                 UserDefaults.standard.set(codex.path, forKey: key)
                 let locator = CodexLocator(candidates: [], shell: shell, shellTimeout: 1, rememberedPathKey: key)
-                #expect(locator.locateWithoutShell() == codex)
-                #expect(locator.lookUp() == .found(codex))
+                #expect(locator.locateWithoutShell()?.path == codex.path)
+                #expect(locator.locate()?.path == codex.path)
             }
         }
     }
