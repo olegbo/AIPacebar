@@ -22,10 +22,11 @@ public struct CodexLocator: Sendable {
     /// - The found path is remembered, not the bar layout derived from it. A saved layout counts
     ///   as the user's choice and would stop the default layout from adding Claude later, once
     ///   its export is set up.
-    /// - The remembered path is a hint, not the answer. It decides the layout at launch and
-    ///   stands in when the shell gives no answer; otherwise the shell is asked once per app
-    ///   session and wins, so a Codex moved to another place (a new node version) is picked up
-    ///   at the next launch.
+    /// - The remembered path decides the layout at launch and stands in whenever the shell
+    ///   has no path to offer (no answer, or "not on PATH"), as long as the file is still
+    ///   executable: a pill shown because of that file must not then say "not installed".
+    ///   A path the shell does report wins and replaces it, so a Codex moved to another place
+    ///   (a new node version) is picked up at the next launch.
     /// - Within a session a found path is kept while it stays executable, Refresh included
     ///   (see askShellAgain). A second Codex installed elsewhere while the old one still works
     ///   is therefore used only after a relaunch; asking the shell on every Refresh instead
@@ -77,11 +78,6 @@ public struct CodexLocator: Sendable {
         knownCandidate() ?? rememberedPath()
     }
 
-    /// The well-known install paths only, without the path remembered from the shell.
-    public func locateInKnownPlaces() -> URL? {
-        knownCandidate()
-    }
-
     private func knownCandidate() -> URL? {
         candidates.first { Self.isExecutable($0.path) }
     }
@@ -107,7 +103,9 @@ public struct CodexLocator: Sendable {
             if let key = rememberedPathKey { UserDefaults.standard.set(url.path, forKey: key) }
             return answer
         case .notFound:
-            // The shell is definite: whatever was remembered is no longer on PATH.
+            // Not on PATH any more, but a binary that is still there still works (e.g. the
+            // default node version changed). Forgotten only once the file is gone.
+            if let remembered = rememberedPath() { return .found(remembered) }
             if let key = rememberedPathKey { UserDefaults.standard.removeObject(forKey: key) }
             return answer
         case .unknown:
@@ -181,10 +179,9 @@ public struct CodexLocator: Sendable {
         case .found(let url): return .found(url)
         case .notFound: return .notFound
         // The shell ran to the end without getting to the command. Usually that is a ~/.zshrc
-        // ending in `exec fish`, which doesn't take back the plain shell's "no codex". But if
-        // Codex was found here before, a one-off early exit (a plugin, an error in ~/.zshrc) is
-        // the likelier story: "unknown" keeps the remembered path in use instead of erasing it.
-        case .noAnswer: return rememberedPath() == nil ? .notFound : .unknown
+        // ending in `exec fish`, which doesn't take back the plain shell's "no codex". A path
+        // remembered from an earlier run survives this anyway (see lookUp).
+        case .noAnswer: return .notFound
         // A timeout is different: ~/.zshrc is where nvm and the like put codex on PATH, and
         // it never finished, so the plain shell's "no" proves nothing.
         case .failed: return .unknown
@@ -282,6 +279,8 @@ private final class ShellLookupCache: @unchecked Sendable {
     private var forgetRequested = false
     /// Under `forgetLock` too, for the same reason: read from the main thread.
     private var finished = 0
+    /// Under `forgetLock`: a shell lookup is in progress.
+    private var running = false
 
     var lookupsFinished: Int {
         forgetLock.lock()
@@ -289,12 +288,13 @@ private final class ShellLookupCache: @unchecked Sendable {
         return finished
     }
 
-    /// Takes effect at the next `value` call. If a lookup is running right now, its answer
-    /// (started before the request) is dropped too, and the shell is asked once more. A found
-    /// path is never dropped while it stays executable.
+    /// Takes effect at the next `value` call. Ignored while a lookup is running: its answer is
+    /// seconds old at most, and dropping it would make a caller that waited for it start the
+    /// shell all over again (with a hanging profile, another full timeout). A found path is
+    /// never dropped while it stays executable.
     func forget() {
         forgetLock.lock()
-        forgetRequested = true
+        if !running { forgetRequested = true }
         forgetLock.unlock()
     }
 
@@ -323,8 +323,12 @@ private final class ShellLookupCache: @unchecked Sendable {
                 if Date().timeIntervalSince(entry.checkedAt) < entry.retryAfter { return entry.answer }
             }
         }
+        forgetLock.lock()
+        running = true
+        forgetLock.unlock()
         let answer = lookUp()
         forgetLock.lock()
+        running = false
         finished += 1
         forgetLock.unlock()
         switch answer {

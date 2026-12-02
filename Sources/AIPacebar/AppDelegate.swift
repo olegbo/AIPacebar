@@ -58,13 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Runs on the main thread at launch, so only quick checks are made here: the well-known
         // paths and the path the shell reported on an earlier launch. The slow shell lookup
         // follows in the background (addCodexIfShellFindsIt).
-        if CodexLocator.shared.locateInKnownPlaces() != nil { return defaultLayout(hasCodex: true) }
-        // Codex known only from an earlier shell lookup: the same pills as on the launch that
-        // found it (applyDefaultLayoutWithCodex adds Codex and keeps Claude), so the bar
-        // doesn't change between launches without the user doing anything.
-        let withoutCodex = defaultLayout(hasCodex: false)
-        guard CodexLocator.shared.locateWithoutShell() != nil else { return withoutCodex }
-        return BarLayout(providers: Set(withoutCodex.providers + [.codex]), stacked: false)
+        return defaultLayout(hasCodex: CodexLocator.shared.locateWithoutShell() != nil)
         #endif
     }
 
@@ -89,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// count its missing answer twice.
     private var runningCodexSearchRound: Int?
 
+    /// Decision: the one rule for the automatic layout, used at launch and when the background
+    /// search finds Codex mid-session, so the bar never differs between the two. Codex found:
+    /// Codex, plus Claude only if its snapshot exists. No Codex: Claude.
     private static func defaultLayout(hasCodex: Bool) -> BarLayout {
         let hasClaudeSnapshot = FileManager.default.isReadableFile(atPath: ClaudeUsageClient.defaultSnapshotURL.path)
         var providers: Set<ProviderID> = hasCodex ? [.codex] : [.claude]
@@ -144,10 +141,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated {
                 // The user may have chosen a layout while the shell was starting; theirs wins.
                 guard let self, self.store.loadLayout() == nil, !self.layout.providers.contains(.codex) else { return }
-                // Codex is added to what is shown; nothing is taken away. Recomputing the
-                // default here could drop the Claude pill (no snapshot yet) minutes after
-                // launch, while the user is setting up its export.
-                self.apply(BarLayout(providers: Set(self.layout.providers + [.codex]), stacked: self.layout.stacked))
+                // The same layout the next launch will compute. A Claude pill without a
+                // snapshot goes now rather than silently at the next launch; it comes back by
+                // itself on the launch after its export is set up, or at once from the menu.
+                self.apply(Self.defaultLayout(hasCodex: true))
             }
         }
     }
