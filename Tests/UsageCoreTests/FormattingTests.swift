@@ -18,6 +18,13 @@ import Testing
         #expect(Formatting.duration(59, language: .russian) == "0м")
     }
 
+    @Test func updatedAgoShowsDataAge() {
+        #expect(Formatting.updatedAgo(30, language: .english) == "Updated: just now")
+        #expect(Formatting.updatedAgo(26 * 3600 + 25 * 60, language: .english) == "Updated: 1d 2h ago")
+        #expect(Formatting.updatedAgo(30, language: .russian) == "Обновлено: только что")
+        #expect(Formatting.updatedAgo(5 * 60, language: .russian) == "Обновлено: 5м назад")
+    }
+
     @Test func tooltipMentionsUsageAndWorkPace() {
         let schedule = WorkSchedule(startMinute: 600, endMinute: 1140, workdays: [2, 3, 4, 5, 6])
         let p = WeekProgress(utilization: 0.3, resetsAt: date(30, 0).addingTimeInterval(7 * 86400),

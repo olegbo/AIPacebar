@@ -18,6 +18,16 @@ import Testing
         }
     }
 
+    @Test func reportsWhenTheSnapshotWasWritten() async throws {
+        let written = Date(timeIntervalSince1970: 900)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("claude-\(UUID()).json")
+        try Data(#"{"used_percentage":10,"resets_at":2000}"#.utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: file.path)
+        let client = ClaudeUsageClient(snapshotURL: file, now: { Date(timeIntervalSince1970: 1000) })
+        #expect(try await client.fetchWeekly().updatedAt == written)
+    }
+
     @Test func missingSnapshotPromptsSetup() async throws {
         try await withSnapshot { client in
             await #expect(throws: UsageClientError.claudeSnapshotMissing) { try await client.fetchWeekly() }

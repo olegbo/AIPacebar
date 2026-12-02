@@ -66,10 +66,22 @@ final class ProviderState {
 
     func tooltip(schedule: WorkSchedule) -> String {
         let name = provider.displayName
-        guard let progress = progress(schedule: schedule) else { return "\(name)\n\(lastError ?? loading)" }
-        var text = "\(name)\n" + Formatting.tooltip(progress, calendar: .current)
-        if let lastError { text += "\n⚠︎ \(lastError)" }
-        return text
+        var lines = [name]
+        if let progress = progress(schedule: schedule) {
+            lines.append(Formatting.tooltip(progress, calendar: .current))
+            if let lastError { lines.append("⚠︎ \(lastError)") }
+        } else {
+            lines.append(lastError ?? loading)
+        }
+        if let updated = updatedLine() { lines.append(updated) }
+        return lines.joined(separator: "\n")
+    }
+
+    /// How old the numbers are. For Claude this is when the status line last wrote the snapshot,
+    /// not when the app re-read it, so a stale export is visible.
+    private func updatedLine() -> String? {
+        guard let updated = weekly?.updatedAt ?? lastFetch else { return nil }
+        return Formatting.updatedAgo(Date().timeIntervalSince(updated), language: language)
     }
 
     func accessibilityText(schedule: WorkSchedule) -> String {
@@ -86,10 +98,7 @@ final class ProviderState {
         var lines = progress(schedule: schedule)
             .map { Formatting.tooltip($0, calendar: .current).components(separatedBy: "\n") }
             ?? [lastError ?? loading]
-        if let lastFetch, provider != .claude {
-            let elapsed = Formatting.duration(Date().timeIntervalSince(lastFetch))
-            lines.append(language.text("Updated: \(elapsed) ago", "Обновлено: \(elapsed) назад"))
-        }
+        if let updated = updatedLine() { lines.append(updated) }
         return lines
     }
 

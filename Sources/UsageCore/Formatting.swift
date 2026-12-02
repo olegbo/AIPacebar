@@ -27,6 +27,13 @@ public enum Formatting {
         return minutes
     }
 
+    /// Age of the shown data, e.g. "Updated: 5m ago".
+    public static func updatedAgo(_ seconds: TimeInterval, language: AppLanguage = .current) -> String {
+        guard seconds >= 60 else { return language.text("Updated: just now", "Обновлено: только что") }
+        let elapsed = duration(seconds, language: language)
+        return language.text("Updated: \(elapsed) ago", "Обновлено: \(elapsed) назад")
+    }
+
     public static func hours(_ seconds: TimeInterval, language: AppLanguage = .current) -> String {
         days(seconds / 3600) + language.text("h", "ч")
     }

@@ -67,7 +67,7 @@ enum StoreAccess {
         return hasSnapshot ? .connected : .connectedWithoutSnapshot
     }
 
-    static func readClaudeSnapshot() throws -> Data {
+    static func readClaudeSnapshot() throws -> ClaudeUsageClient.SnapshotFile {
         guard let bookmark = UserDefaults.standard.data(forKey: bookmarkKey) else {
             throw UsageClientError.claudeSnapshotMissing
         }
@@ -80,7 +80,7 @@ enum StoreAccess {
         if isStale, let replacement = try? makeBookmark(folder) {
             UserDefaults.standard.set(replacement, forKey: bookmarkKey)
         }
-        return try Data(contentsOf: folder.appendingPathComponent(snapshotName))
+        return try ClaudeUsageClient.read(folder.appendingPathComponent(snapshotName))
     }
 
     static var codexClient: CodexUsageClient {

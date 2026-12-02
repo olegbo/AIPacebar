@@ -7,10 +7,14 @@ public struct LimitWindow: Equatable, Sendable {
     /// Percent of the limit spent, 0...100.
     public let utilization: Double
     public let resetsAt: Date
+    /// When the source itself last refreshed these numbers, if it differs from the fetch time
+    /// (a snapshot file can be re-read long after it was written).
+    public let updatedAt: Date?
 
-    public init(utilization: Double, resetsAt: Date) {
+    public init(utilization: Double, resetsAt: Date, updatedAt: Date? = nil) {
         self.utilization = utilization
         self.resetsAt = resetsAt
+        self.updatedAt = updatedAt
     }
 
     public func isExpired(at now: Date) -> Bool { now >= resetsAt }
@@ -21,6 +25,6 @@ public struct LimitWindow: Equatable, Sendable {
         guard isExpired(at: now) else { return self }
         let week = TimeInterval(Self.weekMinutes * 60)
         let periods = (now.timeIntervalSince(resetsAt) / week).rounded(.down) + 1
-        return LimitWindow(utilization: 0, resetsAt: resetsAt.addingTimeInterval(periods * week))
+        return LimitWindow(utilization: 0, resetsAt: resetsAt.addingTimeInterval(periods * week), updatedAt: updatedAt)
     }
 }
