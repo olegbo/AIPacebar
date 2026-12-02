@@ -249,14 +249,15 @@ final class AppServerSession: @unchecked Sendable {
         let descriptor = input.fileHandleForWriting.fileDescriptor
         var offset = 0
         while offset < data.count {
-            let written = data.withUnsafeBytes { bytes in
-                write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+            // errno is read right next to the call that set it, before anything else can.
+            let (written, code): (Int, Int32) = data.withUnsafeBytes { bytes in
+                let written = write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+                return (written, written < 0 ? errno : 0)
             }
             if written > 0 {
                 offset += written
                 continue
             }
-            let code = errno
             if written < 0, code == EINTR { continue }
             closeLock.lock()
             defer { closeLock.unlock() }
