@@ -193,7 +193,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The launch-time shell lookup may have timed out; try again while the layout is still
         // the automatic one, until the shell gives a definite answer. The locator spaces out
         // repeated attempts.
-        if !codexSearchStopped, store.loadLayout() == nil, !layout.providers.contains(.codex) { addCodexIfShellFindsIt() }
+        if store.loadLayout() == nil, !layout.providers.contains(.codex) {
+            // The quick check costs nothing, so it also runs after the shell search has stopped:
+            // a Codex installed later into a well-known path (brew) is still noticed.
+            if CodexLocator.shared.locateWithoutShell() != nil {
+                applyDefaultLayoutWithCodex()
+            } else if !codexSearchStopped {
+                addCodexIfShellFindsIt()
+            }
+        }
         #endif
     }
 

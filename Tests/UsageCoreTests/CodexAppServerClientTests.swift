@@ -308,21 +308,38 @@ import Testing
         }
     }
 
-    @Test func askingAgainDuringALookupDoesNotRestartIt() throws {
-        // Each of the two shell runs takes a second, so the request below lands mid-lookup.
+    /// Starts a lookup, calls `askShellAgain()` half a second into it and waits for the end.
+    private func lookUpAskingAgainMidway(_ locator: CodexLocator) -> CodexLocator.Answer? {
+        let done = DispatchSemaphore(value: 0)
+        let result = ResultBox()
+        DispatchQueue.global().async {
+            result.set(locator.lookUp())
+            done.signal()
+        }
+        Thread.sleep(forTimeInterval: 0.5)
+        locator.askShellAgain()
+        return done.wait(timeout: .now() + 30) == .success ? result.get() : nil
+    }
+
+    @Test func askingAgainDuringALookupRepeatsANotFound() throws {
+        // Each shell run takes a second, so the request lands mid-lookup. "Not found" may
+        // predate an install the user has just finished: asked once more, and only once.
         try withFakeShell("sleep 1\necho '\(CodexLocator.answerMarker)'") { shell, _, runs in
             let locator = CodexLocator(candidates: [], shell: shell)
-            let done = DispatchSemaphore(value: 0)
-            DispatchQueue.global().async {
-                _ = locator.lookUp()
-                done.signal()
-            }
-            Thread.sleep(forTimeInterval: 0.5)
-            locator.askShellAgain()
-            #expect(done.wait(timeout: .now() + 20) == .success)
-            // The answer of the lookup that was running is kept: no third and fourth launch.
+            #expect(lookUpAskingAgainMidway(locator) == .notFound)
+            #expect(locator.shellLookupsFinished == 2)
             #expect(locator.lookUp() == .notFound)
-            #expect(launches(runs) == 2)
+            #expect(launches(runs) == 4)
+        }
+    }
+
+    @Test func askingAgainDuringALookupDoesNotRepeatAHangingShell() throws {
+        try withFakeShell("sleep 30") { shell, _, runs in
+            let locator = CodexLocator(candidates: [], shell: shell, shellTimeout: 1)
+            #expect(lookUpAskingAgainMidway(locator) == .unknown)
+            // The request made during the lookup is spent: the next call answers from the cache.
+            #expect(locator.lookUp() == .unknown)
+            #expect(launches(runs) == 1)
             #expect(locator.shellLookupsFinished == 1)
         }
     }
@@ -330,5 +347,23 @@ import Testing
     @Test func returnsNilWhenNothingFound() {
         let missing = URL(fileURLWithPath: "/nonexistent/codex")
         #expect(CodexLocator(candidates: [missing], useLoginShell: false).locate() == nil)
+    }
+}
+
+/// Carries a lookup answer out of a Dispatch block.
+private final class ResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answer: CodexLocator.Answer?
+
+    func set(_ answer: CodexLocator.Answer) {
+        lock.lock()
+        self.answer = answer
+        lock.unlock()
+    }
+
+    func get() -> CodexLocator.Answer? {
+        lock.lock()
+        defer { lock.unlock() }
+        return answer
     }
 }

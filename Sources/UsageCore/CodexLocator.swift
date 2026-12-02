@@ -97,15 +97,20 @@ public struct CodexLocator: Sendable {
     func lookUp() -> Answer {
         if let known = knownCandidate() { return .found(known) }
         guard useLoginShell else { return .notFound }
-        let answer = cache.value(retryMissAfter: Self.missRetryInterval) { lookUpInLoginShell() }
+        let answer = cache.value(retryMissAfter: Self.missRetryInterval) {
+            let answer = lookUpInLoginShell()
+            // Not on PATH any more, but a binary that is still there still works (e.g. the
+            // default node version changed). Cached as found, so Refresh doesn't run the
+            // user's profile again for a path that is already known to work.
+            if answer == .notFound, let remembered = rememberedPath() { return .found(remembered) }
+            return answer
+        }
         switch answer {
         case .found(let url):
             if let key = rememberedPathKey { UserDefaults.standard.set(url.path, forKey: key) }
             return answer
         case .notFound:
-            // Not on PATH any more, but a binary that is still there still works (e.g. the
-            // default node version changed). Forgotten only once the file is gone.
-            if let remembered = rememberedPath() { return .found(remembered) }
+            // Reached only when the remembered file is gone too (see above): forget it.
             if let key = rememberedPathKey { UserDefaults.standard.removeObject(forKey: key) }
             return answer
         case .unknown:
@@ -279,8 +284,6 @@ private final class ShellLookupCache: @unchecked Sendable {
     private var forgetRequested = false
     /// Under `forgetLock` too, for the same reason: read from the main thread.
     private var finished = 0
-    /// Under `forgetLock`: a shell lookup is in progress.
-    private var running = false
 
     var lookupsFinished: Int {
         forgetLock.lock()
@@ -288,13 +291,14 @@ private final class ShellLookupCache: @unchecked Sendable {
         return finished
     }
 
-    /// Takes effect at the next `value` call. Ignored while a lookup is running: its answer is
-    /// seconds old at most, and dropping it would make a caller that waited for it start the
-    /// shell all over again (with a hanging profile, another full timeout). A found path is
-    /// never dropped while it stays executable.
+    /// Takes effect at the next `value` call, or at the end of the lookup that is running now.
+    /// A found path is never dropped while it stays executable. A request that arrives during
+    /// a lookup repeats it only after a "not found": that answer may predate an install the
+    /// user has just finished. After "no answer" it is not repeated, or a hanging profile would
+    /// cost a second full timeout on the spot.
     func forget() {
         forgetLock.lock()
-        if !running { forgetRequested = true }
+        forgetRequested = true
         forgetLock.unlock()
     }
 
@@ -323,14 +327,10 @@ private final class ShellLookupCache: @unchecked Sendable {
                 if Date().timeIntervalSince(entry.checkedAt) < entry.retryAfter { return entry.answer }
             }
         }
-        forgetLock.lock()
-        running = true
-        forgetLock.unlock()
-        let answer = lookUp()
-        forgetLock.lock()
-        running = false
-        finished += 1
-        forgetLock.unlock()
+        var answer = counted(lookUp)
+        // Always taken here, so a request made during the lookup can't outlive it and throw
+        // away this fresh answer at the next call.
+        if takeForgetRequest(), answer == .notFound { answer = counted(lookUp) }
         switch answer {
         case .found:
             unknownsInARow = 0
@@ -344,6 +344,14 @@ private final class ShellLookupCache: @unchecked Sendable {
             unknownsInARow += 1
             entry = (answer, Date(), pause)
         }
+        return answer
+    }
+
+    private func counted(_ lookUp: () -> CodexLocator.Answer) -> CodexLocator.Answer {
+        let answer = lookUp()
+        forgetLock.lock()
+        finished += 1
+        forgetLock.unlock()
         return answer
     }
 }

@@ -108,10 +108,12 @@ enum StoreAccess {
             logFailure("bookmark creation failed", error)
             throw StoreAccessError.bookmarkFailed
         }
-        // The picker's access hides a broken bookmark until the next launch, so check the
-        // bookmark before saving it. Not confirmed on a sandboxed build: while the picker's access
-        // is live this check may be unable to fail.
-        try verifyBookmark(bookmark)
+        // The picker's access hides a broken bookmark until the next launch, so the bookmark
+        // is checked now. Decision: a failed check is only logged (by verifyBookmark) and the
+        // bookmark is saved anyway. The check has not been confirmed on a sandboxed build; if
+        // it fails there for a good bookmark, refusing to save would make connecting
+        // impossible, while saving a bad one only brings the "connect again" message later.
+        try? verifyBookmark(bookmark)
         UserDefaults.standard.set(bookmark, forKey: bookmarkKey)
         // A user who just confirmed an empty folder has been told already; no second warning.
         return hasSnapshot || confirmedEmpty ? .connected : .connectedWithoutSnapshot
