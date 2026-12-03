@@ -4,7 +4,9 @@ AIPacebar не показывает рекламу, не собирает ана
 
 **Отчёты о сбоях.** Версия из Mac App Store отправляет разработчику через Sentry технические отчёты об аварийных завершениях приложения. Они нужны для исправления ошибок и могут содержать время сбоя, версию приложения и стек вызовов. Мы не связываем эти отчёты с учётными записями и не включаем в них токены, чаты или показатели лимитов. Версия с GitHub не отправляет такие отчёты.
 
-**Claude.** Приложение читает только процент недельного лимита и время сброса из локального снимка. AIPacebar не обращается к API Anthropic и не получает данные входа, содержимое чатов или журналы Claude Code.
+**Claude.** Версия из Mac App Store читает только процент недельного лимита и время сброса из локального снимка. Она не обращается к API Anthropic и не получает данные входа, содержимое чатов или журналы Claude Code.
+
+Выпуск с GitHub берёт недельный лимит у Anthropic: читает токен входа Claude Code из Связки ключей macOS или из `~/.claude/.credentials.json` и запрашивает `api.anthropic.com/api/oauth/usage`. Это те же цифры, что показывает `/usage` в Claude Code. Токен отправляется только в Anthropic, не сохраняется и не обновляется приложением. Из ответа используются процент недельного лимита и время сброса. Если запрос не удался, выпуск с GitHub читает локальный снимок, как версия из App Store. Содержимое чатов и журналы Claude Code приложение не читает.
 
 **Codex.** Выпуск GitHub запрашивает данные лимита у локально установленного Codex CLI. Версия Mac App Store использует встроенный официальный Codex app-server. Вход и сетевые запросы к OpenAI обрабатывает сам Codex. Встроенный helper хранит собственную сессию внутри контейнера macOS, а интерфейс AIPacebar не читает и не передаёт токены. Выход из Codex доступен в меню версии Mac App Store. Данные, передаваемые OpenAI в рамках работы Codex, обрабатываются согласно [политике OpenAI](https://openai.com/policies/privacy-policy/).
 
@@ -16,7 +18,9 @@ AIPacebar does not display ads, collect usage analytics, or track users. It stor
 
 **Crash reports.** The Mac App Store edition sends technical crash reports to the developer through Sentry to help fix crashes. They can include the crash time, app version, and stack trace. We do not link reports to accounts or include tokens, conversations, or quota information in them. The GitHub edition does not send crash reports.
 
-For Claude, AIPacebar reads only the weekly usage percentage and reset time from a local status-line snapshot. It does not contact Anthropic or access Claude credentials, transcripts or logs.
+For Claude, the Mac App Store edition reads only the weekly usage percentage and reset time from a local status-line snapshot. It does not contact Anthropic or access Claude credentials, transcripts or logs.
+
+The GitHub edition gets the weekly limit from Anthropic. It reads Claude Code's sign-in token from the macOS Keychain or `~/.claude/.credentials.json` and requests `api.anthropic.com/api/oauth/usage`, the same numbers `/usage` shows in Claude Code. The token goes only to Anthropic; the app does not store or refresh it. It uses the weekly usage percentage and reset time from the reply. If the request fails, the GitHub edition reads the local snapshot instead, like the Store edition. It does not read transcripts or Claude Code logs.
 
 For Codex, the GitHub edition reads weekly usage from the user-installed Codex CLI. The Mac App Store edition embeds OpenAI's Codex app-server. Codex handles sign-in and requests to OpenAI. The embedded helper keeps its session inside the macOS app container and the AIPacebar UI never reads or shares the tokens. Sign-out is available in the Store edition's menu. OpenAI's handling of Codex data is governed by its [privacy policy](https://openai.com/policies/privacy-policy/).
 

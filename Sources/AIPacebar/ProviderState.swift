@@ -95,7 +95,13 @@ final class ProviderState {
         guard let progress = progress(schedule: schedule) else {
             return .placeholder(lastError == nil ? "–/7" : "?/7", badge: provider.badge)
         }
-        return .init(progress, badge: provider.badge)
+        return .init(progress, badge: provider.badge, stale: staleSince != nil)
+    }
+
+    /// When the shown numbers were last updated, if that was too long ago to trust them.
+    private var staleSince: Date? {
+        guard let weekly, weekly.isStale(at: Date()) else { return nil }
+        return weekly.updatedAt
     }
 
     func tooltip(schedule: WorkSchedule) -> String {
@@ -103,6 +109,7 @@ final class ProviderState {
         var lines = [name]
         if let progress = progress(schedule: schedule) {
             lines.append(Formatting.tooltip(progress, calendar: .current))
+            if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
             if let lastError { lines.append("⚠︎ \(lastError)") }
         } else {
             lines.append(lastError ?? loading)
@@ -134,6 +141,7 @@ final class ProviderState {
         var lines = progress(schedule: schedule)
             .map { Formatting.tooltip($0, calendar: .current).components(separatedBy: "\n") }
             ?? [lastError ?? loading]
+        if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
         if let updated = updatedLine() { lines.append(updated) }
         return lines
     }

@@ -167,7 +167,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         #else
         switch provider {
-        case .claude: return ClaudeUsageClient()
+        // Outside the sandbox the live limit is readable, so the snapshot is only a fallback.
+        case .claude: return ClaudeLiveClient()
         case .codex: return CodexUsageClient()
         }
         #endif

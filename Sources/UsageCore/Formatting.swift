@@ -27,6 +27,19 @@ public enum Formatting {
         return minutes
     }
 
+    /// Shown when the data stopped updating: the Claude snapshot changes only while Claude Code
+    /// runs in Terminal, so usage through other clients does not reach it.
+    public static func staleWarning(updatedAt: Date, calendar: Calendar, language: AppLanguage = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = language.locale
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = "d MMM, HH:mm"
+        let date = formatter.string(from: updatedAt)
+        return language.text("Outdated: data from \(date). It updates while `claude` runs in Terminal.",
+                             "Данные устарели: от \(date). Они обновляются, пока `claude` открыт в терминале.")
+    }
+
     /// Age of the shown data, e.g. "Updated: 5m ago".
     public static func updatedAgo(_ seconds: TimeInterval, language: AppLanguage = .current) -> String {
         guard seconds >= 60 else { return language.text("Updated: just now", "Обновлено: только что") }

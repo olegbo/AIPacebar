@@ -12,12 +12,13 @@ enum StatusImage {
         let marker: Double?
         let color: NSColor
 
-        init(_ progress: WeekProgress, badge: String) {
+        /// Outdated numbers keep their fill but lose the pace colour, so they don't read as live.
+        init(_ progress: WeekProgress, badge: String, stale: Bool = false) {
             title = Formatting.barTitle(usedDays: progress.usedDays)
             self.badge = badge
             fill = progress.utilization
             marker = progress.workFraction
-            color = StatusImage.color(for: progress.status)
+            color = stale ? .systemGray : StatusImage.color(for: progress.status)
         }
 
         private init(title: String, badge: String) {

@@ -31,6 +31,9 @@ public enum UsageClientError: LocalizedError, Equatable {
     case claudeSnapshotInvalid
     case claudeSnapshotExpired
     case claudeFolderUnavailable
+    case claudeAPITokenMissing
+    case claudeAPIUnauthorized
+    case claudeAPI(Int)
     case noWeeklyLimit
     case codexNotInstalled
     case codexLookupFailed
@@ -60,6 +63,14 @@ public enum UsageClientError: LocalizedError, Equatable {
         case .claudeFolderUnavailable:
             return language.text("AIPacebar lost access to the Claude folder. Connect it again from the menu.",
                                  "Нет доступа к папке Claude. Подключите её заново через меню.")
+        case .claudeAPITokenMissing:
+            return language.text("No Claude Code sign-in found. Sign in with `claude` in Terminal.",
+                                 "Не найден вход в Claude Code. Войдите через `claude` в терминале.")
+        case .claudeAPIUnauthorized:
+            return language.text("The Claude Code sign-in has expired. Run `claude` once to renew it.",
+                                 "Вход в Claude Code истёк. Запустите `claude` один раз, чтобы он обновился.")
+        case .claudeAPI(let code):
+            return language.text("Anthropic answered with HTTP \(code).", "Anthropic ответил HTTP \(code).")
         case .noWeeklyLimit:
             return language.text("The provider did not return a weekly limit.", "В ответе нет недельного лимита.")
         case .codexNotInstalled:

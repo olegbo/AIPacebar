@@ -17,7 +17,16 @@ public struct LimitWindow: Equatable, Sendable {
         self.updatedAt = updatedAt
     }
 
+    /// Past this age the numbers are shown as outdated: the Claude snapshot stops changing
+    /// whenever Claude Code runs without its terminal UI, and a failing source keeps old data.
+    public static let staleAfter: TimeInterval = 3 * 3600
+
     public func isExpired(at now: Date) -> Bool { now >= resetsAt }
+
+    public func isStale(at now: Date) -> Bool {
+        guard let updatedAt else { return false }
+        return now.timeIntervalSince(updatedAt) > Self.staleAfter
+    }
 
     /// The window in effect at `now`. Once the reset time has passed the old numbers
     /// no longer apply, so until fresh data arrives assume a new, untouched week.
