@@ -10,3 +10,9 @@ build/
 *.provisionprofile
 *.mobileprovision
 /AIPacebar.xcodeproj/
+
+# graphify: commit only graph.json, graph.html, GRAPH_REPORT.md
+graphify-out/*
+!graphify-out/graph.json
+!graphify-out/graph.html
+!graphify-out/GRAPH_REPORT.md
