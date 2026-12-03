@@ -28,6 +28,15 @@ public struct LimitWindow: Equatable, Sendable {
         return now.timeIntervalSince(updatedAt) > Self.staleAfter
     }
 
+    /// Whether these numbers from a fallback source may replace `shown`. Never when their own
+    /// week has ended. Otherwise when nothing current is shown (no data, an ended week, data
+    /// without a date that can't be compared) or when these are newer.
+    public func mayReplace(_ shown: LimitWindow?, at now: Date) -> Bool {
+        guard !isExpired(at: now) else { return false }
+        guard let shown, !shown.isExpired(at: now), let shownAt = shown.updatedAt else { return true }
+        return (updatedAt ?? .distantPast) > shownAt
+    }
+
     /// The window in effect at `now`. Once the reset time has passed the old numbers
     /// no longer apply, so until fresh data arrives assume a new, untouched week.
     public func current(at now: Date) -> LimitWindow {

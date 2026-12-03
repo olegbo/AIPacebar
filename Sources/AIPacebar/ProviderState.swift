@@ -31,6 +31,8 @@ final class ProviderState {
 
     private var weekly: LimitWindow?
     private var lastError: String?
+    /// Why the live source failed while fallback numbers are shown: a note, not an error.
+    private var fallbackNote: String?
     private var lastFetch: Date?
     private var lastAttempt: Date?
     private var inFlight: Task<Void, Never>?
@@ -70,14 +72,30 @@ final class ProviderState {
                 guard fetchID == id else { return }
                 weekly = window
                 lastError = nil
+                fallbackNote = nil
                 lastFetch = Date()
                 log.info("\(self.provider.rawValue, privacy: .public): \(window.utilization, privacy: .public)% used")
             } catch {
                 // A cancelled fetch belongs to a state that is being replaced: not a failure.
                 if error is CancellationError || Task.isCancelled || fetchID != id { return }
-                lastError = (error as? UsageClientError)?.description(language: language)
+                let fallback = error as? FallbackWindow
+                let cause = fallback?.cause ?? error
+                let message = (cause as? UsageClientError)?.description(language: language)
                     ?? language.text("Could not load provider data.", "Не удалось загрузить данные провайдера.")
-                logFailure("\(self.provider.rawValue) fetch failed", error)
+                if let fallback {
+                    // Decision: numbers were delivered, so this is not shown as a failure. Their
+                    // age speaks through the stale warning; the cause stays visible as a note so
+                    // the user knows why the live limit is missing.
+                    // One failed request must not swap newer numbers for an older snapshot.
+                    if fallback.window.mayReplace(weekly, at: Date()) { weekly = fallback.window }
+                    lastError = nil
+                    fallbackNote = message
+                    lastFetch = Date()
+                } else {
+                    lastError = message
+                    fallbackNote = nil
+                }
+                logFailure("\(self.provider.rawValue) fetch failed", cause)
             }
             onChange?()
         }
@@ -110,9 +128,9 @@ final class ProviderState {
         if let progress = progress(schedule: schedule) {
             lines.append(Formatting.tooltip(progress, calendar: .current))
             if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
-            if let lastError { lines.append("⚠︎ \(lastError)") }
+            lines.append(contentsOf: problemLines)
         } else {
-            lines.append(lastError ?? loading)
+            lines.append(lastError ?? fallbackLine ?? loading)
         }
         if let updated = updatedLine() { lines.append(updated) }
         return lines.joined(separator: "\n")
@@ -130,23 +148,38 @@ final class ProviderState {
     func accessibilityText(schedule: WorkSchedule) -> String {
         let name = provider.displayName
         let label = language.text("\(name) limit", "Лимит \(name)")
-        guard let progress = progress(schedule: schedule) else { return "\(label): \(lastError ?? loading)" }
+        guard let progress = progress(schedule: schedule) else { return "\(label): \(lastError ?? fallbackLine ?? loading)" }
         let percent = Formatting.percent(progress.utilization)
         let days = Formatting.days(progress.usedDays)
         return "\(label): " + language.text("\(percent), \(days) of 7 days", "\(percent), \(days) из 7 дней")
     }
 
     /// Lines for the menu.
+    /// The same warnings as the tooltip, in the same cases.
     func detailLines(schedule: WorkSchedule) -> [String] {
-        var lines = progress(schedule: schedule)
-            .map { Formatting.tooltip($0, calendar: .current).components(separatedBy: "\n") }
-            ?? [lastError ?? loading]
-        if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
+        var lines: [String]
+        if let progress = progress(schedule: schedule) {
+            lines = Formatting.tooltip(progress, calendar: .current).components(separatedBy: "\n")
+            if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
+            lines.append(contentsOf: problemLines)
+        } else {
+            lines = [lastError ?? fallbackLine ?? loading]
+        }
         if let updated = updatedLine() { lines.append(updated) }
         return lines
     }
 
     private var loading: String { language.text("Loading…", "Загрузка…") }
+
+    private var fallbackLine: String? {
+        fallbackNote.map { language.text("Live limit unavailable: \($0)", "Живой лимит недоступен: \($0)") }
+    }
+
+    /// Shown under the numbers: an error is a warning, a fallback only a note.
+    private var problemLines: [String] {
+        if let lastError { return ["⚠︎ \(lastError)"] }
+        return fallbackLine.map { ["ⓘ " + $0] } ?? []
+    }
 
     private func progress(schedule: WorkSchedule) -> WeekProgress? {
         guard let weekly else { return nil }
