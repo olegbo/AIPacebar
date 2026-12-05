@@ -15,6 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pills: [PillItem] = []
     private var layout = BarLayout(providers: [.claude], stacked: false)
     private var timers: [Timer] = []
+    private let phoneSync = PhoneSyncPublisher()
+    private var phoneOnlyStates: [ProviderID: ProviderState] = [:]
     #if AIPACEBAR_APP_STORE
     private var codexAuthTask: Task<Void, Never>?
     /// Decides between "Sign in" and "Sign out" in the menu; nil until the first check.
@@ -193,11 +195,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.codexSignedIn = true
                 }
                 #endif
+                if let self, let state, self.states[provider] === state, let reading = state.phoneReading {
+                    #if AIPACEBAR_APP_STORE
+                    if self.liveLayout == nil { self.phoneSync.publish(reading) }
+                    #else
+                    self.phoneSync.publish(reading)
+                    #endif
+                }
                 self?.redrawAll()
             }
             states[provider] = state
             state.refresh()
         }
+        reconcilePhoneSources().forEach { $0.refresh() }
 
         pills.forEach { $0.remove() }
         pills = newLayout.pills.reversed().map { providers in
@@ -210,7 +220,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// - Parameter restart: true for a refresh the user asked for; see ProviderState.refresh.
     private func refreshAll(restart: Bool = false) {
+        _ = reconcilePhoneSources()
         states.values.forEach { $0.refresh(restart: restart) }
+        phoneOnlyStates.values.forEach { $0.refresh(restart: restart) }
         #if AIPACEBAR_APP_STORE
         checkCodexSignInIfUnknown()
         #endif
@@ -228,6 +240,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         #endif
+    }
+
+    /// An explicitly paired phone follows both providers even when the Mac menu bar only shows one.
+    private func reconcilePhoneSources() -> [ProviderState] {
+        var enabled = phoneSync.isConfigured
+        #if AIPACEBAR_APP_STORE
+        enabled = enabled && liveLayout == nil
+        #endif
+        for provider in phoneOnlyStates.keys.filter({ !enabled || states[$0] != nil }) {
+            phoneOnlyStates.removeValue(forKey: provider)?.cancel()
+        }
+        guard enabled else { return [] }
+        var added: [ProviderState] = []
+        for provider in ProviderID.allCases where states[provider] == nil && phoneOnlyStates[provider] == nil {
+            let state = ProviderState(client: client(for: provider))
+            state.onChange = { [weak self, weak state] in
+                guard let self, let state, self.phoneOnlyStates[provider] === state,
+                      let reading = state.phoneReading else { return }
+                self.phoneSync.publish(reading)
+            }
+            phoneOnlyStates[provider] = state
+            added.append(state)
+        }
+        return added
     }
 
     #if AIPACEBAR_APP_STORE
@@ -248,6 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func tick() {
         states.values.forEach { $0.refreshIfExpired(minInterval: Self.redrawInterval) }
+        phoneOnlyStates.values.forEach { $0.refreshIfExpired(minInterval: Self.redrawInterval) }
         redrawAll()
     }
 

@@ -5,6 +5,7 @@
 - Additional language: **Russian**
 - Category: **Utilities**
 - Bundle ID: **dev.oleg.aipacebar**
+- App Store Connect app ID: **6841218762** ([macOS version page](https://appstoreconnect.apple.com/apps/6841218762/distribution/macos/version/inflight))
 - SKU: **aipacebar-macos**
 - Support: <https://github.com/olegbo/AIPacebar/issues>
 - Privacy policy: <https://github.com/olegbo/AIPacebar/blob/main/docs/PRIVACY.md>

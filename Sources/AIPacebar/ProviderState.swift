@@ -43,6 +43,12 @@ final class ProviderState {
     /// The last fetch succeeded.
     var hasFreshData: Bool { weekly != nil && lastError == nil }
 
+    var phoneReading: PhoneSyncReading? {
+        guard hasFreshData, let weekly, !weekly.isExpired(at: Date()),
+              let observedAt = weekly.updatedAt ?? (provider == .codex ? lastFetch : nil) else { return nil }
+        return .init(provider: provider, usedPercent: weekly.utilization, resetAt: weekly.resetsAt, observedAt: observedAt)
+    }
+
     init(client: UsageProvider) {
         self.client = client
     }
@@ -109,11 +115,11 @@ final class ProviderState {
         refresh()
     }
 
-    func row(schedule: WorkSchedule) -> StatusImage.Row {
-        guard let progress = progress(schedule: schedule) else {
-            return .placeholder(lastError == nil ? "–/7" : "?/7", badge: provider.badge)
-        }
-        return .init(progress, badge: provider.badge, stale: staleSince != nil)
+    func row() -> StatusImage.Row {
+        let now = Date()
+        let pace = weekly.flatMap { PacePill(usedPercent: $0.utilization, resetsAt: $0.resetsAt, now: now) }
+        return .init(brand: provider == .claude ? .claude : .codex, pace: pace,
+                     stale: pace != nil && (staleSince != nil || lastError != nil))
     }
 
     /// When the shown numbers were last updated, if that was too long ago to trust them.
@@ -145,13 +151,16 @@ final class ProviderState {
         return Formatting.updatedAgo(Date().timeIntervalSince(updated), language: language)
     }
 
-    func accessibilityText(schedule: WorkSchedule) -> String {
+    func accessibilityText() -> String {
         let name = provider.displayName
-        let label = language.text("\(name) limit", "Лимит \(name)")
-        guard let progress = progress(schedule: schedule) else { return "\(label): \(lastError ?? fallbackLine ?? loading)" }
-        let percent = Formatting.percent(progress.utilization)
-        let days = Formatting.days(progress.usedDays)
-        return "\(label): " + language.text("\(percent), \(days) of 7 days", "\(percent), \(days) из 7 дней")
+        let label = language.text("\(name) weekly limit", "Недельный лимит \(name)")
+        let row = row()
+        guard let pace = row.pace else { return "\(label): \(lastError ?? fallbackLine ?? loading)" }
+        let used = pace.usedUnits
+        let elapsed = pace.elapsedUnits
+        let status = language.text("\(used) out of 7 used, \(elapsed) of 7 days elapsed",
+                                   "Израсходовано \(used) из 7, прошло \(elapsed) из 7 дней")
+        return "\(label): \(status)" + (row.stale ? language.text(". Out of date", ". Данные устарели") : "")
     }
 
     /// Lines for the menu.

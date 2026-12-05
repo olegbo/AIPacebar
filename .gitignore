@@ -5,11 +5,18 @@ build/
 .claude/
 .env
 .env.*
+!/service/.env.example
 *.p12
 *.p8
 *.provisionprofile
 *.mobileprovision
 /AIPacebar.xcodeproj/
+/iOS/*.xcodeproj/
+/iOS/App/Info.plist
+/iOS/Widget/Info.plist
+/service/.venv/
+__pycache__/
+.pytest_cache/
 
 # graphify: commit only graph.json, graph.html, GRAPH_REPORT.md
 graphify-out/*

@@ -23,6 +23,10 @@ NOTARY_PROFILE='…' ./scripts/package-release.sh --notarize
 
 ## Mac App Store
 
+Работаем с существующей [карточкой AIPacebar в App Store Connect](https://appstoreconnect.apple.com/apps/6841218762/distribution/macos/version/inflight). Её Apple ID — `6841218762`, Bundle ID — `dev.oleg.aipacebar`. В App Store Connect и Xcode выбирайте команду, которой принадлежит эта карточка. В командах сборки ниже указан её Team ID `XCM3V46RCT`.
+
+Для тестов APNs выбирайте эту же команду в Apple Push Notifications Console и подписывайте тестовую сборку в ней. Если в консоли открыта другая команда, переключите команду или Apple Account. Не меняйте команду подписи ради доступа к консоли.
+
 Store-версия собирается отдельной схемой Xcode. Она включает App Sandbox, читает снимок Claude из выбранной пользователем папки и запускает встроенный подписанный Codex app-server. Для Codex нужен отдельный вход в этой версии приложения. Используется собственный каталог helper-процесса внутри контейнера. Установленный в системе CLI не нужен. Для проверки без аккаунта есть явный «Демо-режим».
 
 ```bash
@@ -32,7 +36,7 @@ APPLE_TEAM_ID=XCM3V46RCT ./scripts/archive-store.sh
 APPLE_TEAM_ID=XCM3V46RCT ./scripts/export-store.sh
 ```
 
-Последние команды требуют входа в Xcode или командного API-ключа App Store Connect с доступом к личной Apple Developer Team. Для API-ключа задайте `ASC_KEY_PATH`, `ASC_KEY_ID` и `ASC_ISSUER_ID`. Для экспорта Xcode использует профиль Mac App Store, Apple Distribution и Mac Installer Distribution. Скрипты не отправляют приложение в Apple. Ожидаемые результаты — `build/AIPacebar.xcarchive` и `build/store-export/AIPacebar.pkg`.
+Последние команды требуют входа в Xcode или командного API-ключа App Store Connect с доступом к команде AIPacebar. Для API-ключа задайте `ASC_KEY_PATH`, `ASC_KEY_ID` и `ASC_ISSUER_ID`. Для экспорта Xcode использует профиль Mac App Store, Apple Distribution и Mac Installer Distribution. Скрипты не отправляют приложение в Apple. Ожидаемые результаты — `build/AIPacebar.xcarchive` и `build/store-export/AIPacebar.pkg`.
 
 При сборке для публикации задайте `SENTRY_DSN` из Client Keys проекта `aipacebar` и следующий свободный `APP_BUILD_NUMBER` в App Store Connect. Без DSN архив можно собрать для локальной проверки, но отчёты о сбоях отправляться не будут. После архивации перед экспортом загрузите символы того же архива:
 
@@ -44,7 +48,7 @@ SENTRY_URL=https://sentry.olegb.dev SENTRY_ORG=sentryolegbdev SENTRY_PROJECT=aip
 
 Перед отправкой:
 
-1. Создать запись macOS в App Store Connect для Bundle ID `dev.oleg.aipacebar` и загрузить сборку через Xcode Organizer. Выбрать подходящую сборку на странице версии.
+1. Загрузить сборку через Xcode Organizer и выбрать её на странице версии в существующей карточке AIPacebar.
 2. Заполнить [карточку и инструкции для ревьюера](APP_STORE.md), URL приватности и поддержки, возрастную анкету и сведения об экспортном соответствии. Указать English (U.S.) основным языком, добавить Russian и загрузить [английский](AppStore-onboarding-en.jpg) и [русский](AppStore-onboarding-ru.jpg) скриншоты размером 1280 × 800. Для пересъёмки запустить `./scripts/capture-store-screenshot.sh en docs/AppStore-onboarding-en.jpg` или `./scripts/capture-store-screenshot.sh ru docs/AppStore-onboarding-ru.jpg`. [Требования Apple к скриншотам](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/#mac).
 3. Проверить подписанный пакет на чистом Mac: индикатор, демо, вход и выход Codex, а также обновление снимка Claude после выбора папки и перезапуска. Только потом отправлять версию на ревью.
 

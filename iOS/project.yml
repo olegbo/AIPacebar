@@ -1,0 +1,79 @@
+name: AIPacebarPhone
+options:
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: XCM3V46RCT
+    CURRENT_PROJECT_VERSION: 6
+    MARKETING_VERSION: "0.1.0"
+    TARGETED_DEVICE_FAMILY: 1
+  configs:
+    Debug:
+      PACE_APNS_ENVIRONMENT: development
+    Release:
+      PACE_APNS_ENVIRONMENT: production
+targets:
+  AIPacebarPhone:
+    type: application
+    platform: iOS
+    sources:
+      - App
+      - Shared
+      - ../Sources/UsageCore/PacePill.swift
+      - ../Sources/UsageCore/PacePillView.swift
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: AIPacebar
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: AIPacebar reads Codex limits from your Mac.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.oleg.aipacebar.phone
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: App/App.entitlements
+        "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": "$(PACE_IOS_APP_PROFILE)"
+    dependencies:
+      - target: AIPacebarWidget
+  AIPacebarWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widget
+      - Shared
+      - ../Sources/UsageCore/PacePill.swift
+      - ../Sources/UsageCore/PacePillView.swift
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: AIPacebar
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.oleg.aipacebar.phone.widget
+        CODE_SIGN_ENTITLEMENTS: Widget/Widget.entitlements
+        "PROVISIONING_PROFILE_SPECIFIER[sdk=iphoneos*]": "$(PACE_IOS_WIDGET_PROFILE)"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+schemes:
+  AIPacebarPhone:
+    build:
+      targets:
+        AIPacebarPhone: all
