@@ -69,15 +69,19 @@ public enum Formatting {
         let elapsed = barTitle(usedDays: p.elapsedDays)
         let worked = hours(p.workedSeconds, language: language)
         let total = hours(p.totalWorkSeconds, language: language)
-        let pace = "(\(percent(p.workFraction)), \(barTitle(usedDays: p.paceDays)))"
+        let workTime = p.scheduledWorkFraction.map { fraction in
+            let pace = "(\(percent(fraction)), \(barTitle(usedDays: fraction * WeekProgress.daysInWindow)))"
+            return language.text("Work time: \(worked) of \(total) \(pace)", "Рабочего времени: \(worked) из \(total) \(pace)")
+        } ?? language.text("No work hours scheduled in this window", "В этом окне нет рабочих часов по графику")
         let reset = resetFormatter.string(from: p.resetsAt)
         let untilReset = duration(p.timeUntilReset, language: language)
-        return [
+        let lines = [
             language.text("Limit used: \(used)", "Лимит: \(used)"),
             language.text("Week elapsed: \(elapsed)", "Прошло недели: \(elapsed)"),
-            language.text("Work time: \(worked) of \(total) \(pace)", "Рабочего времени: \(worked) из \(total) \(pace)"),
-            verdict,
+            workTime,
+        ] + (p.scheduledWorkFraction == nil ? [] : [verdict]) + [
             language.text("Resets: \(reset) (in \(untilReset))", "Сброс: \(reset) (через \(untilReset))"),
-        ].joined(separator: "\n")
+        ]
+        return lines.joined(separator: "\n")
     }
 }

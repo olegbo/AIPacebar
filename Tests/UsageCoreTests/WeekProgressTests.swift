@@ -30,6 +30,28 @@ import Testing
         #expect(abs(p.paceDays - 2.8) < 1e-9)
     }
 
+    @Test func macPillShowsScheduledHoursOnBothTheBarAndTheLabel() throws {
+        let reset = date(30, 0).addingTimeInterval(7 * 86400)
+        let p = progress(utilization: 0.8 / 7, now: date(30, 12), resetsAt: reset)
+        let pill = try #require(p.workPacePill)
+        #expect(abs(pill.elapsed - 2.0 / 45) < 1e-9)
+        #expect(pill.label == "0.8 vs 0.3/7")
+        #expect(pill.elapsed != p.elapsedFraction)
+    }
+
+    @Test func macPillDoesNotAdvanceOutsideScheduledHours() {
+        let start = date(30, 0)
+        let reset = start.addingTimeInterval(7 * 86400)
+        let evening = progress(utilization: 0.2, now: date(30, 19), resetsAt: reset)
+        let overnight = progress(utilization: 0.2, now: date(31, 8), resetsAt: reset)
+        #expect(evening.workPacePill == overnight.workPacePill)
+        let fridayEvening = start.addingTimeInterval(4 * 86400 + 19 * 3600)
+        let sunday = start.addingTimeInterval(6 * 86400 + 12 * 3600)
+        #expect(progress(utilization: 0.2, now: fridayEvening, resetsAt: reset).workPacePill
+                == progress(utilization: 0.2, now: sunday, resetsAt: reset).workPacePill)
+        #expect(progress(utilization: 0.2, now: reset, resetsAt: reset).workPacePill == nil)
+    }
+
     @Test func statusComparesUsageWithWorkPace() {
         let reset = date(30, 0).addingTimeInterval(7 * 86400)
         #expect(progress(utilization: 0.2, now: date(31, 19), resetsAt: reset).status == .underPace)
@@ -42,6 +64,7 @@ import Testing
         let p = WeekProgress(utilization: 0, resetsAt: date(30, 0).addingTimeInterval(7 * 86400),
                              now: date(30, 12), schedule: lazy, calendar: utc)
         #expect(abs(p.workFraction - 0.5 / 7) < 1e-9)
+        #expect(p.workPacePill?.elapsed == 0)
     }
 
     @Test func utilizationIsClamped() {

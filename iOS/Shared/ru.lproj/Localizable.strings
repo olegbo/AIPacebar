@@ -16,9 +16,16 @@
 "Weekly limit used" = "Использовано за неделю";
 "%@, weekly limit used" = "%@, использовано за неделю";
 "Demo" = "Демо";
+"%@, demo data" = "%@, пример данных";
 "Claude and Codex usage" = "Расход Claude и Codex";
 "Weekly limit usage for Claude and Codex from AIPacebar on your Mac." = "Расход недельных лимитов Claude и Codex по данным AIPacebar на Mac.";
 "Top: limit used. Bottom: days elapsed." = "Сверху — расход лимита. Снизу — сколько недели прошло.";
+"Top: limit used. Bottom: work time elapsed." = "Сверху — расход лимита. Снизу — сколько рабочего времени прошло.";
+"No providers selected" = "Обе пилюли выключены";
+"Show on iPhone" = "Показывать на iPhone";
+"This also controls your iPhone widgets. It does not change your Mac." = "Этот выбор действует и для виджетов iPhone. Настройки Mac не меняются.";
+"%@ out of 7 used, %@ out of 7 work-time units elapsed." = "Израсходовано %1$@ из 7 долей лимита, прошло %2$@ из 7 долей рабочего времени.";
+"%@ out of 7 used, %@ out of 7 work-time units elapsed. Out of date." = "Израсходовано %1$@ из 7 долей лимита, прошло %2$@ из 7 долей рабочего времени. Данные устарели.";
 "Last reading: %@ ago" = "Последний замер %@ назад";
 "%@ out of 7 used, %@ of 7 days elapsed." = "Израсходовано %1$@ из 7, прошло %2$@ из 7 дней.";
 "%@ out of 7 used, %@ of 7 days elapsed. Out of date." = "Израсходовано %1$@ из 7, прошло %2$@ из 7 дней. Данные устарели.";

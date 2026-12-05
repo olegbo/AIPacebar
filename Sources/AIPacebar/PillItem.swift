@@ -1,14 +1,14 @@
 import AppKit
 import UsageCore
 
-/// A menu bar pill showing one provider, or several stacked as rows.
+/// A provider pill, or the plain app icon that keeps the menu reachable when both are off.
 @MainActor
 final class PillItem {
-    let providers: [ProviderID]
+    let provider: ProviderID?
     let statusItem: NSStatusItem
 
-    init(providers: [ProviderID], menu: NSMenu) {
-        self.providers = providers
+    init(provider: ProviderID?, menu: NSMenu) {
+        self.provider = provider
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.menu = menu
     }
@@ -17,10 +17,18 @@ final class PillItem {
         NSStatusBar.system.removeStatusItem(statusItem)
     }
 
-    func redraw(states: [ProviderState], schedule: WorkSchedule) {
+    func redraw(state: ProviderState?, schedule: WorkSchedule) {
         guard let button = statusItem.button else { return }
-        button.image = StatusImage.render(states.map { $0.row() }, scale: button.window?.backingScaleFactor ?? 2)
-        button.toolTip = states.map { $0.tooltip(schedule: schedule) }.joined(separator: "\n\n")
-        button.setAccessibilityLabel(states.map { $0.accessibilityText() }.joined(separator: "; "))
+        if let state {
+            button.image = StatusImage.render(state.row(schedule: schedule), scale: button.window?.backingScaleFactor ?? 2)
+            button.toolTip = state.tooltip(schedule: schedule)
+            button.setAccessibilityLabel(state.accessibilityText(schedule: schedule))
+        } else {
+            let icon = NSImage(systemSymbolName: "chart.bar.xaxis", accessibilityDescription: "AIPacebar")
+            icon?.isTemplate = true
+            button.image = icon
+            button.toolTip = "AIPacebar"
+            button.setAccessibilityLabel("AIPacebar")
+        }
     }
 }

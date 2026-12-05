@@ -13,7 +13,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Only providers visible in the bar are polled.
     private var states: [ProviderID: ProviderState] = [:]
     private var pills: [PillItem] = []
-    private var layout = BarLayout(providers: [.claude], stacked: false)
+    private var layout = BarLayout(providers: [.claude])
     private var timers: [Timer] = []
     private let phoneSync = PhoneSyncPublisher()
     private var phoneOnlyStates: [ProviderID: ProviderState] = [:]
@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private static func defaultLayout() -> BarLayout {
         #if AIPACEBAR_APP_STORE
-        return BarLayout(providers: [.codex], stacked: false)
+        return BarLayout(providers: [.codex])
         #else
         // Runs on the main thread at launch, so only quick checks are made here: the well-known
         // paths and the path the shell reported on an earlier launch. The slow shell lookup
@@ -153,8 +153,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // its export, and keeping Claude at every launch shows Codex-only users an
                 // error pill for good. A different bar after a relaunch is the lesser evil.
                 let shown = Set(self.layout.providers)
-                self.apply(BarLayout(providers: shown.union(Self.defaultLayout(hasCodex: true).providers),
-                                     stacked: self.layout.stacked))
+                self.apply(BarLayout(providers: shown.union(Self.defaultLayout(hasCodex: true).providers)))
             }
         }
     }
@@ -180,6 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// right to left, hence the reversed insertion. Data of providers that stay visible is kept.
     private func apply(_ newLayout: BarLayout) {
         layout = newLayout
+        publishPhoneDisplay()
         for (provider, state) in states where !newLayout.providers.contains(provider) {
             state.cancel()
             states[provider] = nil
@@ -210,16 +210,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         reconcilePhoneSources().forEach { $0.refresh() }
 
         pills.forEach { $0.remove() }
-        pills = newLayout.pills.reversed().map { providers in
+        let visible: [ProviderID?] = newLayout.providers.isEmpty ? [nil] : newLayout.providers.map(Optional.some)
+        pills = visible.reversed().map { provider in
             let menu = NSMenu()
             menu.delegate = self
-            return PillItem(providers: providers, menu: menu)
+            return PillItem(provider: provider, menu: menu)
         }
         redrawAll()
     }
 
     /// - Parameter restart: true for a refresh the user asked for; see ProviderState.refresh.
     private func refreshAll(restart: Bool = false) {
+        publishPhoneDisplay()
         _ = reconcilePhoneSources()
         states.values.forEach { $0.refresh(restart: restart) }
         phoneOnlyStates.values.forEach { $0.refresh(restart: restart) }
@@ -240,6 +242,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         #endif
+    }
+
+    private func publishPhoneDisplay() {
+        #if AIPACEBAR_APP_STORE
+        guard liveLayout == nil else { return }
+        #endif
+        phoneSync.publishDisplay(.init(providers: layout.providers.map(\.rawValue),
+                                       schedule: schedule, timeZone: Calendar.current.timeZone))
     }
 
     /// An explicitly paired phone follows both providers even when the Mac menu bar only shows one.
@@ -290,7 +300,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func redrawAll() {
         for pill in pills {
-            pill.redraw(states: pill.providers.compactMap { states[$0] }, schedule: schedule)
+            pill.redraw(state: pill.provider.flatMap { states[$0] }, schedule: schedule)
         }
     }
 
@@ -307,13 +317,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         #endif
 
-        for (index, state) in pill.providers.compactMap({ states[$0] }).enumerated() {
-            if index > 0 { menu.addItem(.separator()) }
+        if let provider = pill.provider, let state = states[provider] {
             let name = state.provider.displayName
             let header = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             header.attributedTitle = NSAttributedString(string: name, attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
             menu.addItem(header)
             state.detailLines(schedule: schedule).forEach { menu.addItem(NSMenuItem(title: $0, action: nil, keyEquivalent: "")) }
+        } else {
+            menu.addItem(NSMenuItem(title: "AIPacebar", action: nil, keyEquivalent: ""))
         }
 
         menu.addItem(.separator())
@@ -322,8 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                         hourAction: #selector(hourClicked(_:)),
                                         dayAction: #selector(dayClicked(_:))))
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: language.text("Show in the menu bar:", "Показывать в баре:"), action: nil, keyEquivalent: ""))
-        layoutOptionItems().forEach(menu.addItem)
+        menu.addItem(NSMenuItem(title: language.text("Show in the menu bar", "Показывать в строке меню"), action: nil, keyEquivalent: ""))
+        providerToggleItems().forEach(menu.addItem)
         menu.addItem(.separator())
         #if AIPACEBAR_APP_STORE
         let hasClaudeFolder = StoreAccess.hasClaudeFolder
@@ -357,13 +368,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item(language.text("Quit", "Выход"), #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
     }
 
-    /// Radio choice of the bar layout; at least one pill always stays visible,
-    /// since it is the only way into this menu.
-    private func layoutOptionItems() -> [NSMenuItem] {
-        BarLayout.options.enumerated().map { index, option in
-            let entry = item("    " + option.title, #selector(layoutClicked(_:)))
-            entry.tag = index
-            entry.state = option == layout ? .on : .off
+    private func providerToggleItems() -> [NSMenuItem] {
+        ProviderID.allCases.map { provider in
+            let entry = item(provider.displayName, #selector(providerVisibilityClicked(_:)))
+            entry.representedObject = provider.rawValue
+            entry.indentationLevel = 1
+            entry.state = layout.providers.contains(provider) ? .on : .off
             return entry
         }
     }
@@ -392,17 +402,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     #endif
 
-    @objc private func layoutClicked(_ sender: NSMenuItem) {
-        let options = BarLayout.options
-        guard options.indices.contains(sender.tag), options[sender.tag] != layout else { return }
-        let chosen = options[sender.tag]
+    @objc private func providerVisibilityClicked(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let provider = ProviderID(rawValue: raw) else { return }
+        let chosen = layout.toggling(provider)
         #if AIPACEBAR_APP_STORE
         if liveLayout == nil { store.saveLayout(chosen) }
         #else
         store.saveLayout(chosen)
         #endif
-        // The click comes from a pill that may be removed; let its menu finish closing first.
-        DispatchQueue.main.async { self.apply(chosen) }
+        // The click may remove its own pill, so wait for menu tracking to end.
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.apply(chosen) }
+        }
     }
 
     @objc private func hourClicked(_ sender: NSMenuItem) {
@@ -419,6 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func scheduleChanged() {
         store.saveSchedule(schedule)
+        publishPhoneDisplay()
         redrawAll()
     }
 
@@ -467,8 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             do {
                 let selection = try StoreAccess.selectClaudeFolder()
                 guard selection != .cancelled else { return }
-                let chosen = BarLayout(providers: Set(layout.providers + [.claude]), stacked: layout.stacked)
-                store.saveLayout(chosen)
+                let chosen = store.loadLayout() ?? BarLayout(providers: Set(layout.providers + [.claude]))
                 states.removeValue(forKey: .claude)?.cancel()
                 apply(chosen)
                 if selection == .connectedWithoutSnapshot { warnNoClaudeSnapshot() }
@@ -491,8 +502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     try await self.showCodexCode(prompt)
                 }
                 codexSignedIn = true
-                let chosen = BarLayout(providers: Set(layout.providers + [.codex]), stacked: layout.stacked)
-                store.saveLayout(chosen)
+                let chosen = store.loadLayout() ?? BarLayout(providers: Set(layout.providers + [.codex]))
                 states.removeValue(forKey: .codex)?.cancel()
                 apply(chosen)
             } catch {
@@ -559,7 +569,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.liveLayout = nil
             } else {
                 self.liveLayout = self.layout
-                chosen = BarLayout(providers: [.claude, .codex], stacked: true)
+                chosen = BarLayout(providers: [.claude, .codex])
             }
             self.states.values.forEach { $0.cancel() }
             self.states.removeAll()

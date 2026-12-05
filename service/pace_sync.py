@@ -11,6 +11,7 @@ import secrets
 import time
 from typing import Annotated, Literal, Protocol
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -18,6 +19,7 @@ from fastapi.responses import JSONResponse
 import httpx
 import jwt
 from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
 from psycopg_pool import AsyncConnectionPool
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 from redis.asyncio import Redis
@@ -53,6 +55,11 @@ CREATE TABLE IF NOT EXISTS widget_devices (
     installation uuid PRIMARY KEY,
     push_token text NOT NULL,
     delivered_revision bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mac_display (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    settings jsonb NOT NULL,
+    updated_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 """
 
@@ -105,6 +112,42 @@ class Sample(BaseModel):
     used_percent: Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
     reset_at: AwareDatetime
     observed_at: AwareDatetime
+
+
+class DisplaySettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    providers: Annotated[list[Provider], Field(max_length=2)]
+    start_minute: Annotated[int, Field(ge=0, le=1440)]
+    end_minute: Annotated[int, Field(ge=0, le=1440)]
+    workdays: Annotated[list[Annotated[int, Field(ge=1, le=7)]], Field(max_length=7)]
+    no_working_time: bool = False
+    time_zone: Annotated[str, Field(min_length=1, max_length=100)]
+
+    @field_validator("providers", "workdays")
+    @classmethod
+    def canonical_list(cls, items):
+        if len(set(items)) != len(items):
+            raise ValueError("Duplicate entry")
+        return sorted(items)
+
+    @field_validator("time_zone")
+    @classmethod
+    def valid_time_zone(cls, value):
+        try:
+            ZoneInfo(value)
+        except (ValueError, ZoneInfoNotFoundError):
+            raise ValueError("Invalid time zone") from None
+        return value
+
+
+class DisplayState(BaseModel):
+    settings: DisplaySettings
+    updated_at: AwareDatetime
+
+
+class PhoneView(BaseModel):
+    readings: list[Sample]
+    display: DisplayState | None = None
 
 
 class WidgetRegistration(BaseModel):
@@ -287,6 +330,45 @@ def create_app(config: Settings | None = None, sender: PushSender | None = None)
             """)).fetchall()
         response.headers["Cache-Control"] = "no-store"
         return [Sample(**row) for row in rows]
+
+    @app.get("/v1/view", response_model=PhoneView)
+    async def phone_view(request: Request, response: Response, authorization: Annotated[str | None, Header()] = None):
+        require(request, authorization)
+        async with request.app.state.pool.connection() as conn:
+            rows = await (await conn.execute("""
+                SELECT p.provider, p.used_percent, p.reset_at, p.observed_at, d.settings, d.updated_at
+                FROM sync_revision
+                LEFT JOIN mac_display d ON TRUE
+                LEFT JOIN provider_snapshots p ON p.observed_at IS NOT NULL
+                ORDER BY p.provider
+            """)).fetchall()
+        first = rows[0]
+        display = (DisplayState(settings=first["settings"], updated_at=first["updated_at"])
+                   if first["settings"] is not None else None)
+        readings = [Sample(provider=row["provider"], used_percent=row["used_percent"],
+                           reset_at=row["reset_at"], observed_at=row["observed_at"])
+                    for row in rows if row["provider"] is not None]
+        response.headers["Cache-Control"] = "no-store"
+        return PhoneView(readings=readings, display=display)
+
+    @app.put("/v1/display")
+    async def write_display(settings: DisplaySettings, request: Request,
+                            authorization: Annotated[str | None, Header()] = None):
+        require(request, authorization, writer=True)
+        state = request.app.state
+        async with state.pool.connection() as conn:
+            changed = await (await conn.execute("""
+                INSERT INTO mac_display (singleton, settings) VALUES (TRUE, %s)
+                ON CONFLICT (singleton) DO UPDATE
+                SET settings = EXCLUDED.settings, updated_at = clock_timestamp()
+                WHERE mac_display.settings IS DISTINCT FROM EXCLUDED.settings
+                RETURNING singleton
+            """, (Jsonb(settings.model_dump(mode="json")),))).fetchone() is not None
+            if changed:
+                await conn.execute("UPDATE sync_revision SET revision = revision + 1")
+        if changed:
+            await wake(state)
+        return {"changed": changed}
 
     @app.put("/v1/snapshot")
     async def write(sample: Sample, request: Request, authorization: Annotated[str | None, Header()] = None):

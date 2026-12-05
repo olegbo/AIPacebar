@@ -1,6 +1,6 @@
 import Foundation
 
-/// Two positions on the same seven-unit scale: the weekly quota and calendar time.
+/// Two positions on the same seven-unit scale: weekly quota and elapsed time.
 public struct PacePill: Equatable, Sendable {
     public static let days = 7
     public static let duration = TimeInterval(days * 86_400)
@@ -9,9 +9,14 @@ public struct PacePill: Equatable, Sendable {
     public let elapsed: Double
 
     public init?(usedPercent: Double, resetsAt: Date, now: Date) {
-        guard usedPercent.isFinite, now < resetsAt else { return nil }
-        used = min(max(usedPercent / 100, 0), 1)
-        elapsed = min(max(1 - resetsAt.timeIntervalSince(now) / Self.duration, 0), 1)
+        guard now < resetsAt else { return nil }
+        self.init(used: usedPercent / 100, elapsed: 1 - resetsAt.timeIntervalSince(now) / Self.duration)
+    }
+
+    init?(used: Double, elapsed: Double) {
+        guard used.isFinite, elapsed.isFinite else { return nil }
+        self.used = min(max(used, 0), 1)
+        self.elapsed = min(max(elapsed, 0), 1)
     }
 
     public var usedUnits: String { Self.units(used) }

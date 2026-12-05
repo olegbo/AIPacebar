@@ -75,18 +75,19 @@ import Testing
     @Test func layoutRoundTrip() {
         withFreshDefaults { defaults in
             let store = SettingsStore(defaults: defaults)
-            let stacked = BarLayout(providers: [.claude, .codex], stacked: true)
-            store.saveLayout(stacked)
-            #expect(store.loadLayout() == stacked)
-            store.saveLayout(BarLayout(providers: [.codex], stacked: false))
-            #expect(store.loadLayout() == BarLayout(providers: [.codex], stacked: false))
+            for layout in [BarLayout(providers: [.claude, .codex]), BarLayout(providers: [.codex]),
+                           BarLayout(providers: [])] {
+                store.saveLayout(layout)
+                #expect(store.loadLayout() == layout)
+            }
         }
     }
 
     @Test func readsProvidersSavedByOlderVersion() {
         withFreshDefaults { defaults in
-            defaults.set(["codex"], forKey: "providers.enabled")
-            #expect(SettingsStore(defaults: defaults).loadLayout() == BarLayout(providers: [.codex], stacked: false))
+            defaults.set(["codex", "claude"], forKey: "providers.enabled")
+            defaults.set(true, forKey: "bar.stacked")
+            #expect(SettingsStore(defaults: defaults).loadLayout()?.providers == [.claude, .codex])
         }
     }
 }

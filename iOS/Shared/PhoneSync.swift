@@ -26,12 +26,49 @@ struct Reading: Codable {
 
 struct Readings: Codable {
     var items: [Reading] = []
+    var display: DisplayState?
 
     subscript(_ source: UsageSource) -> Reading? { items.first { $0.source == source } }
+
+    func hasDisplayChanges(from old: Readings) -> Bool {
+        display?.settings.schedule != old.display?.settings.schedule
+            || display?.settings.timeZone != old.display?.settings.timeZone
+            || UsageSource.allCases.contains { source in
+            self[source]?.usedPercent != old[source]?.usedPercent || self[source]?.resetAt != old[source]?.resetAt
+        }
+    }
+}
+
+enum PhoneProviders {
+    private static let storageKey = "phone.visibleProviders"
+
+    static func load(from defaults: UserDefaults) -> [UsageSource] {
+        guard let saved = defaults.stringArray(forKey: storageKey) else { return UsageSource.allCases }
+        return UsageSource.allCases.filter { saved.contains($0.rawValue) }
+    }
+
+    static func save(_ providers: Set<UsageSource>, to defaults: UserDefaults) {
+        defaults.set(UsageSource.allCases.filter(providers.contains).map(\.rawValue), forKey: storageKey)
+    }
+}
+
+struct DisplayState: Codable {
+    let settings: PillDisplaySettings
+    let updatedAt: Date
+
+    enum CodingKeys: String, CodingKey {
+        case settings
+        case updatedAt = "updated_at"
+    }
+}
+
+private struct PhoneViewResponse: Decodable {
+    let readings: [Reading]
+    let display: DisplayState?
 }
 
 enum PhoneSync {
-    struct Config: Codable {
+    struct Config: Codable, Equatable {
         let url: URL
         let readerKey: String
         let installation: UUID
@@ -56,6 +93,13 @@ enum PhoneSync {
 
     static var config: Config? { load(Config.self, "config") }
     static var isDemo: Bool { shared?.bool(forKey: "demoMode") == true }
+    static var visibleProviders: [UsageSource] {
+        shared.map(PhoneProviders.load(from:)) ?? UsageSource.allCases
+    }
+
+    static func saveVisibleProviders(_ providers: Set<UsageSource>) {
+        if let shared { PhoneProviders.save(providers, to: shared) }
+    }
     static var cached: Readings { isDemo ? demoReadings() : liveCache }
     private static var liveCache: Readings {
         if let readings = load(Readings.self, "readings") { return readings }
@@ -82,8 +126,7 @@ enum PhoneSync {
               cleanedKey.utf8.count >= 32, !cleanedKey.contains(where: \.isWhitespace),
               shared != nil else { throw Failure.settings }
         if config?.url != endpoint || config?.readerKey != cleanedKey {
-            shared?.removeObject(forKey: "lastReading")
-            shared?.removeObject(forKey: "readings")
+            clearReadings()
             shared?.removeObject(forKey: "registered")
         }
         save(Config(url: endpoint, readerKey: cleanedKey, installation: config?.installation ?? UUID()), "config")
@@ -91,6 +134,11 @@ enum PhoneSync {
     }
 
     static func setDemo(_ enabled: Bool) { shared?.set(enabled, forKey: "demoMode") }
+
+    private static func clearReadings() {
+        shared?.removeObject(forKey: "lastReading")
+        shared?.removeObject(forKey: "readings")
+    }
 
     private static func demoReadings() -> Readings {
         let now = Date()
@@ -121,14 +169,16 @@ enum PhoneSync {
     }
 
     static func registerIfNeeded() async {
-        guard !isDemo, let config, let pending, load(Registration.self, "registered") != pending else { return }
+        guard !isDemo, let config, let registration = pending,
+              load(Registration.self, "registered") != registration else { return }
         var upload = request(config, path: "v1/widgets/\(config.installation.uuidString)")
         upload.httpMethod = "PUT"
         upload.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        upload.httpBody = try? JSONEncoder().encode(pending)
+        upload.httpBody = try? JSONEncoder().encode(registration)
         if let (_, response) = try? await session.data(for: upload),
-           (response as? HTTPURLResponse)?.statusCode == 204 {
-            save(pending, "registered")
+           (response as? HTTPURLResponse)?.statusCode == 204,
+           self.config == config, !isDemo, pending == registration {
+            save(registration, "registered")
             logger.info("Widget registration synchronized")
         }
     }
@@ -136,7 +186,8 @@ enum PhoneSync {
     static func latest() async throws -> Readings {
         if isDemo { return demoReadings() }
         guard let config else { throw Failure.settings }
-        let (data, response) = try await session.data(for: request(config, path: "v1/snapshots"))
+        let (data, response) = try await session.data(for: request(config, path: "v1/view"))
+        guard self.config == config, !isDemo else { return cached }
         let code = try status(response)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
@@ -149,26 +200,44 @@ enum PhoneSync {
             return date
         }
         let incoming: [Reading]
+        let incomingDisplay: DisplayState?
         switch code {
         case 200:
-            incoming = try decoder.decode([Reading].self, from: data)
+            let view = try decoder.decode(PhoneViewResponse.self, from: data)
+            incoming = view.readings
+            incomingDisplay = view.display
         case 404:
-            // Servers and gateways deployed for build 2 still expose only the Codex route.
-            let (legacy, legacyResponse) = try await session.data(for: request(config, path: "v1/snapshot"))
-            switch try status(legacyResponse) {
-            case 200: incoming = [try decoder.decode(Reading.self, from: legacy)]
-            case 404: incoming = []
+            // Older gateways may provide only readings (or just the Codex reading).
+            let (snapshots, snapshotsResponse) = try await session.data(for: request(config, path: "v1/snapshots"))
+            guard self.config == config, !isDemo else { return cached }
+            switch try status(snapshotsResponse) {
+            case 200: incoming = try decoder.decode([Reading].self, from: snapshots)
+            case 404:
+                let (legacy, legacyResponse) = try await session.data(for: request(config, path: "v1/snapshot"))
+                guard self.config == config, !isDemo else { return cached }
+                switch try status(legacyResponse) {
+                case 200: incoming = [try decoder.decode(Reading.self, from: legacy)]
+                case 404: incoming = []
+                default: throw Failure.server
+                }
             default: throw Failure.server
             }
+            incomingDisplay = nil
         default: throw Failure.server
         }
-        guard self.config?.url == config.url, self.config?.readerKey == config.readerKey, !isDemo else { return cached }
+        guard self.config == config, !isDemo else { return cached }
         let previous = liveCache
+        let display: DisplayState?
+        if let old = previous.display, old.updatedAt > (incomingDisplay?.updatedAt ?? .distantPast) {
+            display = old
+        } else {
+            display = incomingDisplay
+        }
         let result = Readings(items: UsageSource.allCases.compactMap { source in
             guard let new = incoming.first(where: { $0.source == source }) else { return nil }
             if let old = previous[source], old.observedAt > new.observedAt { return old }
             return new
-        })
+        }, display: display)
         save(result, "readings")
         shared?.removeObject(forKey: "lastReading")
         logger.info("Widget snapshot fetched")
@@ -177,7 +246,10 @@ enum PhoneSync {
 
     private static func status(_ response: URLResponse) throws -> Int {
         guard let code = (response as? HTTPURLResponse)?.statusCode else { throw Failure.server }
-        if code == 401 { throw Failure.unauthorized }
+        if code == 401 {
+            clearReadings()
+            throw Failure.unauthorized
+        }
         return code
     }
 }

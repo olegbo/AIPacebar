@@ -23,6 +23,11 @@ targets:
       - Shared
       - ../Sources/UsageCore/PacePill.swift
       - ../Sources/UsageCore/PacePillView.swift
+      - ../Sources/UsageCore/PillDisplaySettings.swift
+      - ../Sources/UsageCore/WeekProgress.swift
+      - ../Sources/UsageCore/WorkSchedule.swift
+      - path: ../Assets/CodexProvider.png
+        buildPhase: resources
     info:
       path: App/Info.plist
       properties:
@@ -36,7 +41,7 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSLocalNetworkUsageDescription: AIPacebar reads Codex limits from your Mac.
+        NSLocalNetworkUsageDescription: AIPacebar reads Claude and Codex limits and display settings from your Mac.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
     settings:
@@ -55,6 +60,11 @@ targets:
       - Shared
       - ../Sources/UsageCore/PacePill.swift
       - ../Sources/UsageCore/PacePillView.swift
+      - ../Sources/UsageCore/PillDisplaySettings.swift
+      - ../Sources/UsageCore/WeekProgress.swift
+      - ../Sources/UsageCore/WorkSchedule.swift
+      - path: ../Assets/CodexProvider.png
+        buildPhase: resources
     info:
       path: Widget/Info.plist
       properties:

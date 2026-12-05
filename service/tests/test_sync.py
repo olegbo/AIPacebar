@@ -156,3 +156,27 @@ def test_preserves_old_codex_and_tracks_provider_freshness_independently(config)
         assert client.get("/v1/snapshot", headers=READER).json()["used_percent"] == 46
     with TestClient(create_app(config)) as client:
         assert len(client.get("/v1/snapshots", headers=READER).json()) == 2
+
+
+def test_mac_display_defaults_privacy_persistence_and_push(config):
+    settings = {"providers": ["claude"], "start_minute": 420, "end_minute": 1320,
+                "workdays": [2, 3, 4, 5, 6], "no_working_time": False, "time_zone": "America/Sao_Paulo"}
+    recorder = Recorder()
+    device = f"/v1/widgets/{uuid4()}"
+    with TestClient(create_app(config, recorder)) as client:
+        assert client.get("/v1/view").status_code == 401
+        assert client.get("/v1/view", headers=READER).json() == {"readings": [], "display": None}
+        assert client.put("/v1/display", headers=READER, json=settings).status_code == 401
+        assert client.put("/v1/display", headers=WRITER, json=settings | {"time_zone": "bad/zone"}).status_code == 422
+        assert client.put(device, json={"token": TOKEN}, headers=READER).status_code == 204
+        assert client.put("/v1/display", headers=WRITER, json=settings).json() == {"changed": True}
+        recorder.wait_for(1)
+        result = client.get("/v1/view", headers=READER)
+        assert result.headers["Cache-Control"] == "no-store"
+        assert result.json()["display"]["settings"] == settings
+        assert client.put("/v1/display", headers=WRITER, json=settings).json() == {"changed": False}
+        assert client.get("/v1/view", headers=READER).json() == result.json()
+        assert client.put("/v1/display", headers=WRITER, json=settings | {"providers": []}).json() == {"changed": True}
+        recorder.wait_for(2)
+    with TestClient(create_app(config)) as client:
+        assert client.get("/v1/view", headers=READER).json()["display"]["settings"]["providers"] == []

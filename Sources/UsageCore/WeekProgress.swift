@@ -39,10 +39,20 @@ public struct WeekProgress: Equatable, Sendable {
 
     public var elapsedDays: Double { elapsedFraction * Self.daysInWindow }
 
+    /// The Mac pill only uses the configured schedule, including when there are no scheduled hours.
+    public var workPacePill: PacePill? {
+        guard now < resetsAt else { return nil }
+        return PacePill(used: utilization, elapsed: scheduledWorkFraction ?? 0)
+    }
+
+    public var scheduledWorkFraction: Double? {
+        totalWorkSeconds > 0 ? workedSeconds / totalWorkSeconds : nil
+    }
+
     /// Share of this window's working time already gone. Falls back to calendar time
     /// when the schedule has no working hours inside the window.
     public var workFraction: Double {
-        totalWorkSeconds > 0 ? workedSeconds / totalWorkSeconds : elapsedFraction
+        scheduledWorkFraction ?? elapsedFraction
     }
 
     /// How many of the 7 "days" one could have spent by now at an even pace over working time.

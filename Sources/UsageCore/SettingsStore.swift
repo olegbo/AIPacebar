@@ -9,7 +9,6 @@ public struct SettingsStore {
         /// Written with every schedule saved since equal hours came to mean a 24-hour shift.
         static let equalHoursAreFullDay = "work.equalHoursAreFullDay"
         static let providers = "providers.enabled"
-        static let stacked = "bar.stacked"
     }
 
     private let defaults: UserDefaults
@@ -42,12 +41,11 @@ public struct SettingsStore {
     public func loadLayout() -> BarLayout? {
         guard let raw = defaults.array(forKey: Key.providers) as? [String] else { return nil }
         let providers = Set(raw.compactMap(ProviderID.init))
-        guard !providers.isEmpty else { return nil }
-        return BarLayout(providers: providers, stacked: defaults.bool(forKey: Key.stacked))
+        // An intentionally empty array means both providers are off. Ignore old stacking settings.
+        return raw.isEmpty || !providers.isEmpty ? BarLayout(providers: providers) : nil
     }
 
     public func saveLayout(_ layout: BarLayout) {
         defaults.set(layout.providers.map(\.rawValue), forKey: Key.providers)
-        defaults.set(layout.stacked, forKey: Key.stacked)
     }
 }

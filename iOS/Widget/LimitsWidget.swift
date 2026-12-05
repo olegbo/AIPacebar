@@ -4,6 +4,7 @@ import WidgetKit
 struct Entry: TimelineEntry {
     var date: Date
     var readings: Readings
+    var providers: [UsageSource] = UsageSource.allCases
     var demo = false
 }
 
@@ -14,11 +15,12 @@ struct LimitsTimeline: TimelineProvider {
         return .init(date: now, readings: .init(items: [
             .init(provider: .claude, usedPercent: 78.57, resetAt: reset, observedAt: now),
             .init(provider: .codex, usedPercent: 48.57, resetAt: reset, observedAt: now),
-        ]))
+        ]), demo: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : .init(date: .now, readings: PhoneSync.cached, demo: PhoneSync.isDemo))
+        completion(context.isPreview ? placeholder(in: context) :
+            .init(date: .now, readings: PhoneSync.cached, providers: PhoneSync.visibleProviders, demo: PhoneSync.isDemo))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
@@ -27,12 +29,15 @@ struct LimitsTimeline: TimelineProvider {
             let readings: Readings
             do { readings = try await PhoneSync.latest() }
             catch { readings = PhoneSync.cached }
-            let demo = PhoneSync.isDemo
-            let now = Date()
-            let dates = Set(readings.items.flatMap { [$0.staleAt, $0.resetAt] })
-                .filter { $0 > now }.sorted()
-            let entries = ([now] + dates).map { Entry(date: $0, readings: readings, demo: demo) }
             await registration
+            let demo = PhoneSync.isDemo
+            let providers = PhoneSync.visibleProviders
+            let now = Date()
+            let events = providers.compactMap { readings[$0] }.flatMap { [$0.staleAt, $0.resetAt] }
+            let progressTicks = providers.isEmpty ? [] : (1...5).map { now.addingTimeInterval(Double($0) * 300) }
+            let dates = Set(events + progressTicks)
+                .filter { $0 > now }.sorted()
+            let entries = ([now] + dates).map { Entry(date: $0, readings: readings, providers: providers, demo: demo) }
             completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
         }
     }
@@ -52,10 +57,15 @@ struct LimitsWidgetView: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            ForEach(UsageSource.allCases, id: \.self) { source in
+            if entry.providers.isEmpty {
+                Label("No providers selected", systemImage: "chart.bar.xaxis")
+                    .font(.caption2)
+            }
+            ForEach(entry.providers, id: \.self) { source in
                 PhonePill(source: source, reading: entry.readings[source], date: entry.date,
+                          display: entry.readings.display?.settings,
                           height: family == .systemSmall ? 38 : 29,
-                          monochrome: renderingMode != .fullColor, demo: entry.demo)
+                          monochrome: renderingMode != .fullColor, demo: entry.demo, showDemoBadge: true)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -39,6 +39,8 @@ final class PhoneSyncPublisher {
 
     private let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
     private var uploads: [ProviderID: Task<Void, Never>] = [:]
+    private var pendingDisplay: PillDisplaySettings?
+    private var displayUpload: Task<Void, Never>?
 
     var isConfigured: Bool { config != nil }
 
@@ -82,6 +84,33 @@ final class PhoneSyncPublisher {
                 }
             } catch {
                 if !Task.isCancelled { log.warning("Phone sync is unavailable") }
+            }
+        }
+    }
+
+    func publishDisplay(_ settings: PillDisplaySettings) {
+        guard isConfigured else { return }
+        pendingDisplay = settings
+        guard displayUpload == nil else { return }
+        // Send changes in order: a slow request must not overwrite more recent settings.
+        displayUpload = Task {
+            defer { displayUpload = nil }
+            while let next = pendingDisplay {
+                pendingDisplay = nil
+                guard let config, let body = try? JSONEncoder().encode(next) else { continue }
+                var request = URLRequest(url: config.baseURL.appendingPathComponent("v1/display"), timeoutInterval: 8)
+                request.httpMethod = "PUT"
+                request.httpBody = body
+                request.setValue("Bearer \(config.writerKey)", forHTTPHeaderField: "Authorization")
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                do {
+                    let (_, response) = try await session.data(for: request)
+                    if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                        log.warning("Phone display sync returned HTTP \(http.statusCode, privacy: .public)")
+                    }
+                } catch {
+                    log.warning("Phone display sync is unavailable")
+                }
             }
         }
     }

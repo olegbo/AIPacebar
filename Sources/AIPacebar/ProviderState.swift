@@ -115,9 +115,8 @@ final class ProviderState {
         refresh()
     }
 
-    func row() -> StatusImage.Row {
-        let now = Date()
-        let pace = weekly.flatMap { PacePill(usedPercent: $0.utilization, resetsAt: $0.resetsAt, now: now) }
+    func row(schedule: WorkSchedule) -> StatusImage.Row {
+        let pace = progress(schedule: schedule)?.workPacePill
         return .init(brand: provider == .claude ? .claude : .codex, pace: pace,
                      stale: pace != nil && (staleSince != nil || lastError != nil))
     }
@@ -136,7 +135,7 @@ final class ProviderState {
             if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
             lines.append(contentsOf: problemLines)
         } else {
-            lines.append(lastError ?? fallbackLine ?? loading)
+            lines.append(unavailableLine)
         }
         if let updated = updatedLine() { lines.append(updated) }
         return lines.joined(separator: "\n")
@@ -151,15 +150,15 @@ final class ProviderState {
         return Formatting.updatedAgo(Date().timeIntervalSince(updated), language: language)
     }
 
-    func accessibilityText() -> String {
+    func accessibilityText(schedule: WorkSchedule) -> String {
         let name = provider.displayName
         let label = language.text("\(name) weekly limit", "Недельный лимит \(name)")
-        let row = row()
-        guard let pace = row.pace else { return "\(label): \(lastError ?? fallbackLine ?? loading)" }
+        let row = row(schedule: schedule)
+        guard let pace = row.pace else { return "\(label): \(unavailableLine)" }
         let used = pace.usedUnits
         let elapsed = pace.elapsedUnits
-        let status = language.text("\(used) out of 7 used, \(elapsed) of 7 days elapsed",
-                                   "Израсходовано \(used) из 7, прошло \(elapsed) из 7 дней")
+        let status = language.text("\(used) out of 7 quota units used, \(elapsed) out of 7 work-time units elapsed",
+                                   "Израсходовано \(used) из 7 долей лимита, прошло \(elapsed) из 7 долей рабочего времени")
         return "\(label): \(status)" + (row.stale ? language.text(". Out of date", ". Данные устарели") : "")
     }
 
@@ -172,13 +171,20 @@ final class ProviderState {
             if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
             lines.append(contentsOf: problemLines)
         } else {
-            lines = [lastError ?? fallbackLine ?? loading]
+            lines = [unavailableLine]
         }
         if let updated = updatedLine() { lines.append(updated) }
         return lines
     }
 
     private var loading: String { language.text("Loading…", "Загрузка…") }
+
+    private var unavailableLine: String {
+        if weekly?.isExpired(at: Date()) == true {
+            return language.text("Waiting for a new weekly reading", "Ждём замер после недельного сброса")
+        }
+        return lastError ?? fallbackLine ?? loading
+    }
 
     private var fallbackLine: String? {
         fallbackNote.map { language.text("Live limit unavailable: \($0)", "Живой лимит недоступен: \($0)") }
@@ -193,9 +199,8 @@ final class ProviderState {
     private func progress(schedule: WorkSchedule) -> WeekProgress? {
         guard let weekly else { return nil }
         let now = Date()
-        if provider == .claude, weekly.isExpired(at: now) { return nil }
-        let window = weekly.current(at: now)
-        return WeekProgress(utilization: window.utilization / 100, resetsAt: window.resetsAt,
+        guard !weekly.isExpired(at: now) else { return nil }
+        return WeekProgress(utilization: weekly.utilization / 100, resetsAt: weekly.resetsAt,
                             now: now, schedule: schedule, calendar: .current)
     }
 }

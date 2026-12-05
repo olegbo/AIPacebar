@@ -96,45 +96,24 @@ public enum UsageClientError: LocalizedError, Equatable {
     }
 }
 
-/// What the menu bar shows: which providers, and whether they share one pill split
-/// into rows (top to bottom in provider order) or get a pill each.
+/// Providers selected for the menu bar, in their left-to-right order.
 public struct BarLayout: Equatable, Sendable {
-    /// Providers in the left-to-right (or top-to-bottom) order of the pills.
     public let providers: [ProviderID]
-    public let stacked: Bool
 
-    public init(providers: Set<ProviderID>, stacked: Bool) {
+    public init(providers: Set<ProviderID>) {
         self.providers = ProviderID.allCases.filter(providers.contains)
-        self.stacked = stacked && self.providers.count > 1
     }
 
-    /// Decision: the one rule for the layout nobody has chosen yet. Codex found: Codex, plus
-    /// Claude only if its snapshot exists. No Codex: Claude, snapshot or not, since one pill
-    /// must always be there.
+    /// The default for users who have not set their own visibility.
     public static func automatic(hasCodex: Bool, hasClaudeSnapshot: Bool) -> BarLayout {
         var providers: Set<ProviderID> = hasCodex ? [.codex] : [.claude]
         if hasClaudeSnapshot { providers.insert(.claude) }
-        return BarLayout(providers: providers, stacked: false)
+        return BarLayout(providers: providers)
     }
 
-    public static var options: [BarLayout] {
-        let all = Set(ProviderID.allCases)
-        return ProviderID.allCases.map { BarLayout(providers: [$0], stacked: false) }
-            + [BarLayout(providers: all, stacked: false), BarLayout(providers: all, stacked: true)]
-    }
-
-    /// Providers of each pill, left to right.
-    public var pills: [[ProviderID]] {
-        stacked ? [providers] : providers.map { [$0] }
-    }
-
-    public var title: String {
-        title(language: .current)
-    }
-
-    public func title(language: AppLanguage) -> String {
-        let names = providers.map(\.displayName)
-        let combined = names.joined(separator: " / ")
-        return stacked ? language.text("\(combined) in one pill", "\(combined) в одной пилюле") : names.joined(separator: " + ")
+    public func toggling(_ provider: ProviderID) -> BarLayout {
+        var selected = Set(providers)
+        if selected.remove(provider) == nil { selected.insert(provider) }
+        return BarLayout(providers: selected)
     }
 }
