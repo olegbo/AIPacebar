@@ -87,6 +87,15 @@ func date(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
         #expect(earlySundays.workingSeconds(from: from, to: to, calendar: beirut) == 7.5 * 3600)
     }
 
+    @Test func dayAfterMidnightClockChangeStartsAtMidnightAgain() {
+        var beirut = Calendar(identifier: .gregorian)
+        beirut.timeZone = TimeZone(identifier: "Asia/Beirut")!
+        let earlyMondays = WorkSchedule(startMinute: 15, endMinute: 30, workdays: [2])
+        let from = beirut.date(from: DateComponents(year: 2026, month: 3, day: 29, hour: 11))!
+        let to = beirut.date(from: DateComponents(year: 2026, month: 3, day: 30, hour: 0, minute: 45))!
+        #expect(earlyMondays.workingSeconds(from: from, to: to, calendar: beirut) == 15 * 60)
+    }
+
     @Test func fallBackKeepsClockTimes() {
         // 2026-11-01: clocks go back from 02:00 to 01:00.
         #expect(sundays.workingSeconds(from: local(month: 11, day: 1, hour: 9), to: local(month: 11, day: 1, hour: 10), calendar: newYork) == 0)

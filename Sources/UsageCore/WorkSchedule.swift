@@ -46,7 +46,8 @@ public struct WorkSchedule: Equatable, Sendable {
         guard to > from, !workdays.isEmpty, !hasNoWorkingTime else { return 0 }
 
         // Start one day earlier so an overnight shift that began yesterday is counted.
-        var day = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: from))!
+        guard let previousDay = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: from)) else { return 0 }
+        var day = calendar.startOfDay(for: previousDay)
         var total: TimeInterval = 0
 
         while day < to {
@@ -58,7 +59,9 @@ public struct WorkSchedule: Equatable, Sendable {
                     total += overlapEnd.timeIntervalSince(overlapStart)
                 }
             }
-            day = calendar.date(byAdding: .day, value: 1, to: day)!
+            // A day can begin at 01:00. Adding one day would carry that hour to the next date.
+            guard let nextDay = calendar.dateInterval(of: .day, for: day)?.end, nextDay > day else { break }
+            day = nextDay
         }
         return total
     }
@@ -76,16 +79,20 @@ public struct WorkSchedule: Equatable, Sendable {
     private func wallClock(_ minute: Int, after day: Date, calendar: Calendar) -> Date? {
         let minutesPerDay = 24 * 60
         guard let shifted = calendar.date(byAdding: .day, value: minute / minutesPerDay, to: day) else { return nil }
-        let midnight = calendar.startOfDay(for: shifted)
+        let dayStart = calendar.startOfDay(for: shifted)
         let rest = minute % minutesPerDay
-        if rest == 0 { return midnight }
-        // Where clocks change at midnight (Beirut, Havana) the day starts at 01:00 and a time
-        // like 00:30 doesn't exist: the lookup then fails or lands on another day. Such a time
-        // is counted as that many minutes into the day instead, so the day isn't lost.
-        if let time = calendar.date(bySettingHour: rest / 60, minute: rest % 60, second: 0, of: midnight),
-           time >= midnight, calendar.isDate(time, inSameDayAs: midnight) {
+        if rest == 0 { return dayStart }
+        let first = calendar.dateComponents([.hour, .minute, .second], from: dayStart)
+        let firstClockSecond = (first.hour ?? 0) * 3600 + (first.minute ?? 0) * 60 + (first.second ?? 0)
+        // If midnight was skipped, preserve the offset from the start of the day. Foundation's
+        // default lookup can return 01:00 for 00:30, rounding off the 30 minutes.
+        if rest * 60 < firstClockSecond {
+            return dayStart.addingTimeInterval(TimeInterval(rest * 60))
+        }
+        if let time = calendar.date(bySettingHour: rest / 60, minute: rest % 60, second: 0, of: dayStart),
+           time >= dayStart, calendar.isDate(time, inSameDayAs: dayStart) {
             return time
         }
-        return midnight.addingTimeInterval(TimeInterval(rest * 60))
+        return dayStart.addingTimeInterval(TimeInterval(rest * 60))
     }
 }
