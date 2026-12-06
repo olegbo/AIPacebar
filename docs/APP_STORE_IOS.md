@@ -11,7 +11,7 @@
 - **Name:** AIPacebar for iPhone
 - **Subtitle:** Weekly limits at a glance
 - **Keywords:** `weekly,limits,quota,usage,work schedule,lock screen,widget,Claude,Codex`
-- **Screenshot:** [English demo](AppStore-iPhone-en.jpg)
+- **Screenshot:** [iPhone](AppStore-iPhone-en.jpg) and [iPad](AppStore-iPad-en.jpg) in Demo Mode
 
 AIPacebar puts your Claude and Codex weekly limits on your iPhone and Lock Screen. Each pill compares how much of your limit you have used with how much of your scheduled work time has passed.
 
@@ -24,7 +24,7 @@ Tap Try Demo to see sample limits without a Mac or an account. AIPacebar is an i
 - **Название:** AIPacebar для iPhone
 - **Подзаголовок:** Недельные лимиты под рукой
 - **Ключевые слова:** `лимит,неделя,расход,график,виджет,экран блокировки,Claude,Codex`
-- **Скриншот:** [Демо на русском](AppStore-iPhone-ru.jpg)
+- **Скриншот:** Демо на [iPhone](AppStore-iPhone-ru.jpg) и [iPad](AppStore-iPad-ru.jpg)
 
 AIPacebar показывает недельные лимиты Claude и Codex на iPhone и экране блокировки. В каждой пилюле видно, сколько лимита уже использовано и сколько рабочего времени прошло по вашему графику.
 
@@ -34,7 +34,7 @@ AIPacebar показывает недельные лимиты Claude и Codex �
 
 ## App Review
 
-Open the app and tap **Try Demo**. The two pills show clearly labelled sample readings, including usage and elapsed scheduled work time. Toggle Claude or Codex in **Show on iPhone** and the same selection applies to the widget. To try the Lock Screen widget, add the rectangular AIPacebar widget below the clock. Demo mode does not require a Mac, account, access key, or network connection. No payments or subscriptions are sold in this app.
+Open the app and tap **Try Demo**. The two pills show labelled sample usage and elapsed days. With live sync enabled, the lower strip uses the work schedule from your Mac. Toggle Claude or Codex in **Show on iPhone** and the same selection applies to the widget. To try the Lock Screen widget, add the rectangular AIPacebar widget below the clock. Demo mode does not require a Mac, account, access key, or network connection. No payments or subscriptions are sold in this app.
 
 For personal live readings, AIPacebar on a Mac publishes usage and its work schedule to the AIPacebar service after the user enables sync. The iPhone app reads that data using an access key. No provider credentials or conversations are transferred by this sync service.
 
