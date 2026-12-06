@@ -102,30 +102,53 @@ public struct PacePillView: View {
     private func contrastBars(_ pace: PacePill, width: CGFloat, half: CGFloat) -> some View {
         // Give both halves the same axis outside the badge, so even a short fill is visible.
         let start = half * 1.9
-        let trackWidth = max(0, width - start - half * 0.45)
+        // The end stays clear of the capsule's curve, so a mark at 100% is drawn whole.
+        let trackWidth = max(0, width - start - half * 0.9)
         return ZStack(alignment: .topLeading) {
             (monochrome ? Color.white.opacity(0.08) : Color(red: 0.06, green: 0.10, blue: 0.17))
                 .frame(width: width, height: half)
                 .offset(y: half)
-            contrastBand(fraction: pace.used, width: trackWidth, height: half,
-                         colors: monochrome ? [.white.opacity(0.65), .white.opacity(0.5)] : [brand.colors[0], brand.colors[1]],
-                         edge: monochrome ? .white.opacity(0.85) : brand.colors[0])
+            LinearGradient(colors: monochrome ? [.white.opacity(0.65), .white.opacity(0.5)] : [brand.colors[0], brand.colors[1]],
+                           startPoint: .top, endPoint: .bottom)
+                .frame(width: trackWidth * pace.used, height: half)
                 .offset(x: start)
             elapsedTrack(fraction: pace.elapsed, width: trackWidth, height: half)
                 .offset(x: start, y: half)
+            // Drawn over both halves so each mark can reach a little past the divider.
+            let reach = half * Self.tickReach
+            tick(at: start + trackWidth * pace.used, half: half)
+                .frame(height: half + reach)
+            tick(at: start + trackWidth * pace.elapsed, half: half)
+                .frame(height: half + reach)
+                .offset(y: half - reach)
         }
     }
 
-    private func contrastBand(fraction: Double, width: CGFloat, height: CGFloat,
-                              colors: [Color], edge: Color) -> some View {
-        let fillWidth = width * fraction
-        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
-            .frame(width: fillWidth, height: height)
-            .overlay(alignment: .trailing) {
-                if fillWidth > 1, fraction < 1 {
-                    Rectangle().fill(edge).frame(width: 1.2)
-                }
-            }
+    /// How far a mark reaches into the other half, as a share of the half's height.
+    static let tickReach: CGFloat = 0.45
+
+    /// Mark width for a pill whose halves are `half` points high.
+    static func tickWidth(half: CGFloat) -> CGFloat { max(3, half * 0.42) }
+
+    /// Left edge of a mark centred on `x`, kept inside the pill's first and last points.
+    static func tickOffset(centeredAt x: CGFloat, width: CGFloat) -> CGFloat {
+        max(0, x - width / 2)
+    }
+
+    /// Amber, unlike the white label, so a mark next to a digit doesn't read as part of the text.
+    private static let tickColor = Color(red: 1, green: 0.80, blue: 0.24)
+
+    /// The current value of one half: a bright bar with a dark rim, readable over any fill,
+    /// including at the ends of the track where the fill's own edge disappears.
+    private func tick(at x: CGFloat, half: CGFloat) -> some View {
+        let width = Self.tickWidth(half: half)
+        let rim = max(0.75, width * 0.2)
+        return Rectangle()
+            .fill(monochrome ? Color.white : Self.tickColor)
+            .frame(width: width)
+            .padding(.horizontal, rim)
+            .background(Color.black.opacity(monochrome ? 0.6 : 0.85))
+            .offset(x: Self.tickOffset(centeredAt: x, width: width + rim * 2))
     }
 
     private func elapsedTrack(fraction: Double, width: CGFloat, height: CGFloat) -> some View {
@@ -133,21 +156,12 @@ public struct PacePillView: View {
         let edge = monochrome ? Color.white.opacity(0.95) : Color(red: 0.70, green: 0.94, blue: 1)
         let colors: [Color] = monochrome ? [.white.opacity(0.22), .white.opacity(0.41)]
             : [Color(red: 0.13, green: 0.44, blue: 0.64), Color(red: 0.24, green: 0.72, blue: 0.88)]
-        return ZStack(alignment: .topLeading) {
-            if fillWidth > 0 {
-                LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
-                    .frame(width: fillWidth, height: height)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(edge).frame(height: 1)
-                    }
-                if fraction < 1 {
-                    Rectangle()
-                        .fill(edge)
-                        .frame(width: 2, height: height)
-                        .offset(x: min(max(fillWidth - 1, 0), max(0, width - 2)))
-                }
+        return LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+            .frame(width: fillWidth, height: height)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(edge).frame(height: 1)
             }
-        }
+            .opacity(fillWidth > 0 ? 1 : 0)
     }
 
     @ViewBuilder
