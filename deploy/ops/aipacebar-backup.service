@@ -1,0 +1,11 @@
+[Unit]
+Description=AIPacebar PostgreSQL backup
+After=postgresql.service
+
+[Service]
+Type=oneshot
+UMask=0077
+WorkingDirectory=/var/backups
+ExecStart=/usr/local/sbin/aipacebar-backup
+PrivateTmp=true
+ProtectSystem=full
