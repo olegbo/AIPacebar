@@ -21,7 +21,7 @@ fastlane mac release             # Mac App Store → App Store Connect / TestFli
 2. Инструменты: `brew install xcodegen fastlane sentry-cli`, [uv](https://docs.astral.sh/uv/) для Python-проверки TestFlight.
 3. В связке ключей должен быть сертификат **Apple Distribution** команды `XCM3V46RCT`. Для Mac App Store нужен ещё **Mac Installer Distribution**.
 4. Для iPhone установлены профили `AIPacebar Phone App Store` и `AIPacebar Widget App Store`. Mac-сборка подписывается автоматически, и Xcode сам скачивает профили.
-5. API-ключ App Store Connect команды `XCM3V46RCT` (Users and Access → Integrations → App Store Connect API, роль App Manager или выше). Файл `.p8` положить в `~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8`.
+5. API-ключ App Store Connect команды `XCM3V46RCT`: ID `A693629KWY`, файл `~/.appstoreconnect/private_keys/AuthKey_A693629KWY.p8`. Issuer ID на этой машине не записан. Он показан в App Store Connect над списком ключей: Users and Access → Integrations → App Store Connect API.
 6. Скопировать `fastlane/.env.example` в `fastlane/.env` и заполнить `ASC_KEY_ID` и `ASC_ISSUER_ID`. Если ключ лежит в другом месте, указать `ASC_KEY_PATH`. Файл `fastlane/.env` в git не попадает, fastlane читает его сам при каждом запуске.
 7. Для Mac App Store в тот же `.env` добавить `SENTRY_DSN` (Client Keys проекта `aipacebar` на `sentry.olegb.dev`) и `SENTRY_AUTH_TOKEN` с правом загружать debug files.
 
@@ -44,6 +44,25 @@ BUILD_NUMBER=14 ./scripts/archive-phone.sh
 ./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive            # internal
 ./scripts/upload-phone-testflight.sh --app-store build/AIPacebarPhone.xcarchive # для ревью
 ```
+
+### Без API-ключа
+
+Если в окружении нет `ASC_KEY_ID` и `ASC_ISSUER_ID`, `scripts/upload-phone-testflight.sh` загружает сборку через учётку, под которой залогинен Xcode (Settings → Accounts). Fastlane в этом случае не нужен. Номер сборки придётся задать вручную: если он занят, Apple отклонит загрузку с ошибкой «The bundle version must be higher than the previously uploaded version: ‘N’», и тогда нужно повторить с N + 1. Проверить, попала ли сборка в группу TestFlight, без ключа нельзя. Обычно Apple сама раздаёт её в **AIPacebar Internal Auto** после обработки.
+
+```sh
+BUILD_NUMBER=15 ./scripts/archive-phone.sh
+./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive
+```
+
+Из Claude Code обе команды запускаются только без песочницы, иначе нет доступа к связке ключей и к Apple.
+
+### Загруженные сборки
+
+| Дата | Версия | Сборка | Как | Что внутри |
+|---|---|---|---|---|
+| 2026-12-06 | 0.1.0 | 14 | Xcode-учётка, internal | метки на пилюлях (`PacePillView`), до коммита |
+
+Номер 13 к этому времени уже был занят. Следующий свободный номер — 15.
 
 Если Apple уже приняла IPA, но проверка не дождалась обработки, повторно не загружайте. Достаточно повторить проверку:
 
@@ -93,4 +112,5 @@ swift test                              # тесты Mac-приложения и
 - **`App Store Connect key not found`**: проверить имя файла `AuthKey_<KEY_ID>.p8` или задать `ASC_KEY_PATH`.
 - **Ошибка профиля при архиве iPhone**: профили `AIPacebar Phone App Store` и `AIPacebar Widget App Store` устарели или не установлены. Скачать их заново в Developer → Profiles и открыть двойным щелчком.
 - **`The bundle version must be higher`**: номер уже занят сборкой, которая ещё обрабатывается. Запустить с `build:<номер+1>`.
+- **Fastlane не находит Issuer ID**: загрузить через учётку Xcode (раздел «Без API-ключа») или дописать `ASC_ISSUER_ID` в `fastlane/.env`.
 - **Из песочницы Claude Code** сетевые вызовы к Apple и связка ключей недоступны. Лейны нужно запускать из обычного терминала или с отключённой песочницей.

@@ -75,7 +75,16 @@ fastlane ios release                    # iPhone, сборка для ревью
 fastlane mac release                    # Mac App Store: архив, dSYM в Sentry, pkg, загрузка
 ```
 
-Сертификаты, профили, ключ App Store Connect, ручной путь без fastlane и частые ошибки описаны в [BUILD.md](docs/BUILD.md).
+Команда разработчика `XCM3V46RCT`. API-ключ App Store Connect: `A693629KWY`, файл `~/.appstoreconnect/private_keys/AuthKey_A693629KWY.p8`. Issuer ID берётся в App Store Connect → Users and Access → Integrations.
+
+Если API-ключа нет, iPhone-сборку можно загрузить через учётку, под которой залогинен Xcode. Номер в этом случае задаётся вручную, следующий свободный — 15:
+
+```sh
+BUILD_NUMBER=15 ./scripts/archive-phone.sh
+./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive
+```
+
+Сертификаты, профили, ручной путь без fastlane, история загрузок и частые ошибки описаны в [BUILD.md](docs/BUILD.md).
 
 ## Поддержка и лицензия
 
