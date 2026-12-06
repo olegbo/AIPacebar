@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 import hashlib
 import logging
 import os
+from pathlib import Path
 import re
 import secrets
 from typing import Annotated
@@ -13,7 +14,7 @@ from uuid import UUID, uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 import httpx
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -205,6 +206,12 @@ def create_app(settings: Settings | None = None, sender=None, *, enrollment_key:
         except Exception:
             raise HTTPException(503, "Dependencies unavailable") from None
         return {"status": "ok", "apns": state.apns, "mode": "cloud"}
+
+    @app.get("/privacy", include_in_schema=False)
+    async def privacy():
+        return FileResponse(Path(__file__).with_name("privacy.html"), media_type="text/html",
+                            headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+                                     "X-Content-Type-Options": "nosniff"})
 
     @app.post("/v1/cloud/accounts", status_code=201)
     async def create_account(request: Request, authorization: AUTH = None):

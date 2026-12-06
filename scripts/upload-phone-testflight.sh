@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+internal_only=true
+if [[ "${1:-}" == --app-store ]]; then internal_only=false; shift; fi
 if [[ $# -ne 1 || ! -d "$1" ]]; then
-    echo "Usage: $0 path/to/AIPacebarPhone.xcarchive" >&2
+    echo "Usage: $0 [--app-store] path/to/AIPacebarPhone.xcarchive" >&2
     exit 2
 fi
 archive="$(cd "$1" && pwd -P)"
@@ -29,7 +31,7 @@ build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$plist")"
 codesign --verify --strict --deep "$app"
 options="$(mktemp)"
 trap 'rm -f "$options"' EXIT
-cat > "$options" <<'PLIST'
+cat > "$options" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -43,7 +45,7 @@ cat > "$options" <<'PLIST'
     <key>signingCertificate</key><string>Apple Distribution</string>
     <key>signingStyle</key><string>manual</string>
     <key>teamID</key><string>XCM3V46RCT</string>
-    <key>testFlightInternalTestingOnly</key><true/>
+    <key>testFlightInternalTestingOnly</key><${internal_only}/>
 </dict></plist>
 PLIST
 export_path="$PWD/build/phone-testflight-export-$build"
