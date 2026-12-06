@@ -26,8 +26,6 @@ targets:
       - ../Sources/UsageCore/PillDisplaySettings.swift
       - ../Sources/UsageCore/WeekProgress.swift
       - ../Sources/UsageCore/WorkSchedule.swift
-      - path: ../Assets/CodexProvider.png
-        buildPhase: resources
     info:
       path: App/Info.plist
       properties:
@@ -60,8 +58,6 @@ targets:
       - ../Sources/UsageCore/PillDisplaySettings.swift
       - ../Sources/UsageCore/WeekProgress.swift
       - ../Sources/UsageCore/WorkSchedule.swift
-      - path: ../Assets/CodexProvider.png
-        buildPhase: resources
     info:
       path: Widget/Info.plist
       properties:

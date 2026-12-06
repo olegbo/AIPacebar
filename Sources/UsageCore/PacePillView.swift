@@ -1,8 +1,6 @@
 import SwiftUI
-#if os(macOS)
+#if AIPACEBAR_PROVIDER_ART && os(macOS)
 import AppKit
-#elseif os(iOS)
-import UIKit
 #endif
 
 /// Shared glass-inspired face for the mobile app, WidgetKit and macOS status images.
@@ -102,7 +100,7 @@ public struct PacePillView: View {
     }
 
     private func contrastBars(_ pace: PacePill, width: CGFloat, half: CGFloat) -> some View {
-        // Give both halves the same axis outside the logo, so even a short fill is visible.
+        // Give both halves the same axis outside the badge, so even a short fill is visible.
         let start = half * 1.9
         let trackWidth = max(0, width - start - half * 0.45)
         return ZStack(alignment: .topLeading) {
@@ -154,6 +152,23 @@ public struct PacePillView: View {
 
     @ViewBuilder
     private var mark: some View {
+        #if AIPACEBAR_PROVIDER_ART && os(macOS)
+        providerMark
+        #else
+        ZStack {
+            Circle().fill(monochrome ? .white.opacity(0.2) : Color(red: 0.12, green: 0.14, blue: 0.23))
+            Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.5)
+            Image(systemName: brand == .claude ? "bubble.left" : "terminal")
+                .font(.system(size: height * 0.43, weight: .semibold))
+                .foregroundStyle(monochrome ? .white : brand.colors[0])
+                .accessibilityHidden(true)
+        }
+        #endif
+    }
+
+    #if AIPACEBAR_PROVIDER_ART && os(macOS)
+    @ViewBuilder
+    private var providerMark: some View {
         switch brand {
         case .codex:
             // The original Codex badge bundled by the official ChatGPT desktop app.
@@ -182,14 +197,12 @@ public struct PacePillView: View {
 
     private static let codexIcon: Image? = {
         guard let url = Bundle.main.url(forResource: "CodexProvider", withExtension: "png") else { return nil }
-        #if os(macOS)
         return NSImage(contentsOf: url).map(Image.init(nsImage:))
-        #elseif os(iOS)
-        return UIImage(contentsOfFile: url.path).map(Image.init(uiImage:))
-        #endif
     }()
+    #endif
 }
 
+#if AIPACEBAR_PROVIDER_ART && os(macOS)
 private struct ClaudeMark: Shape {
     func path(in rect: CGRect) -> Path {
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
@@ -206,3 +219,4 @@ private struct ClaudeMark: Shape {
         return path
     }
 }
+#endif

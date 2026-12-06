@@ -29,8 +29,6 @@ targets:
       - Sources/AIPacebar
       - path: build/icons/Assets.xcassets
         buildPhase: resources
-      - path: Assets/CodexProvider.png
-        buildPhase: resources
       - path: Assets/PrivacyInfo.xcprivacy
         buildPhase: resources
       - path: Assets/Localization
