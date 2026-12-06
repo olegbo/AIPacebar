@@ -55,3 +55,33 @@ SENTRY_URL=https://sentry.olegb.dev SENTRY_ORG=sentryolegbdev SENTRY_PROJECT=aip
 [Требования App Sandbox](https://developer.apple.com/documentation/security/app-sandbox) · [Импорт пользовательских файлов](https://developer.apple.com/documentation/security/accessing-files-from-the-macos-app-sandbox) · [Подпись вложенного helper](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app).
 
 Codex app-server входит только в Store-сборку. Скрипт подготовки проверяет SHA-256 официальных архивов, а пакет включает файлы лицензии и уведомлений Codex. MIT распространяется на собственный код AIPacebar, не на Codex. [Релиз Codex](https://github.com/openai/codex/releases/tag/rust-v0.172.0).
+
+## TestFlight для iPhone
+
+Сборку подписываем командой `XCM3V46RCT`. Выберите следующий свободный номер
+сборки в App Store Connect. Номер меняется одновременно у приложения и виджета.
+
+```bash
+BUILD_NUMBER=12
+xcodegen generate --spec iOS/project.yml
+xcodebuild -project iOS/AIPacebarPhone.xcodeproj -scheme AIPacebarPhone \
+  -configuration Release -destination 'generic/platform=iOS' \
+  -archivePath "$PWD/build/AIPacebarPhone.xcarchive" \
+  "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" CODE_SIGN_STYLE=Manual \
+  'CODE_SIGN_IDENTITY=Apple Distribution' \
+  'PACE_IOS_APP_PROFILE=AIPacebar Phone App Store' \
+  'PACE_IOS_WIDGET_PROFILE=AIPacebar Widget App Store' archive
+
+./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive
+```
+
+Перед загрузкой задайте `ASC_KEY_PATH`, `ASC_KEY_ID` и `ASC_ISSUER_ID` для команды
+AIPacebar. Скрипт экспортирует IPA локально, загружает её через Fastlane и
+проверяет, что сборка доступна в `AIPacebar Internal Auto`. Эта сборка
+предназначена для внутренних тестеров. Если Apple уже приняла IPA, но проверка
+доступности не дождалась обработки, не загружайте её повторно:
+
+```bash
+uv run --project service --locked python scripts/testflight-internal.py \
+  --version 0.1.0 --build "$BUILD_NUMBER" --wait-seconds 600 --apply
+```

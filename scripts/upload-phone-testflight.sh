@@ -12,6 +12,10 @@ archive="$(cd "$1" && pwd -P)"
 key_directory="$(cd "$(dirname "$ASC_KEY_PATH")" && pwd -P)"
 export ASC_KEY_PATH="$key_directory/$(basename "$ASC_KEY_PATH")"
 
+export FASTLANE_SKIP_UPDATE_CHECK=1
+export FASTLANE_OPT_OUT_USAGE=1
+command -v fastlane >/dev/null || { echo "Install Fastlane before uploading" >&2; exit 2; }
+
 cd "$(dirname "$0")/.."
 app="$archive/Products/Applications/AIPacebarPhone.app"
 plist="$app/Info.plist"
@@ -29,7 +33,7 @@ cat > "$options" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-    <key>destination</key><string>upload</string>
+    <key>destination</key><string>export</string>
     <key>manageAppVersionAndBuildNumber</key><false/>
     <key>method</key><string>app-store-connect</string>
     <key>provisioningProfiles</key><dict>
@@ -42,11 +46,16 @@ cat > "$options" <<'PLIST'
     <key>testFlightInternalTestingOnly</key><true/>
 </dict></plist>
 PLIST
+export_path="$PWD/build/phone-testflight-export-$build"
 mkdir -p build
 xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$options" \
-    -exportPath "build/phone-testflight-upload-$build" -allowProvisioningUpdates \
+    -exportPath "$export_path" -allowProvisioningUpdates \
     -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" \
     -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
+ipa="$export_path/AIPacebarPhone.ipa"
+[[ -s "$ipa" ]] || { echo "IPA not found: $ipa" >&2; exit 1; }
+fastlane ios iphone_testflight "ipa:$ipa"
+
 uv run --project service --locked python scripts/testflight-internal.py \
-    --version "$version" --build "$build" --wait-seconds 300 --apply
+    --version "$version" --build "$build" --wait-seconds "${AIPACEBAR_TESTFLIGHT_WAIT_SECONDS:-600}" --apply
