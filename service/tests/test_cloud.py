@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi.testclient import TestClient
 import psycopg
 
-from cloud import create_app
+from cloud import create_app, digest
 from test_sync import Recorder, config
 
 TOKEN_A = "ab" * 32
@@ -97,3 +97,20 @@ def test_pairing_replacement_expiry_race_and_closed_enrollment(config):
         with ThreadPoolExecutor(max_workers=2) as threads:
             results = threads.map(lambda _: client.post("/v1/pairing/redeem", json={"code": fresh}).status_code, range(2))
             assert sorted(results) == [201, 401]
+
+
+def test_imported_legacy_reader_is_read_only_and_device_bound(config):
+    legacy = auth("l" * 43)
+    with TestClient(create_app(config)) as client:
+        writer = account(client)
+        current, device = pair(client, writer)
+        _, other_device = pair(client, account(client))
+        assert client.get("/v1/view", headers=legacy).status_code == 401
+        with psycopg.connect(config.database_url) as conn:
+            conn.execute("UPDATE cloud_phones SET reader_digest=%s WHERE id=%s",
+                         (digest("l" * 43), device.rsplit("/", 1)[1]))
+        assert client.get("/v1/view", headers=legacy).status_code == 200
+        assert client.get("/v1/view", headers=current).status_code == 401
+        assert client.post("/v1/pairing/start", headers=legacy).status_code == 401
+        assert client.put(other_device, headers=legacy, json={"token": TOKEN_A}).status_code == 404
+        assert client.put(device, headers=legacy, json={"token": TOKEN_A}).status_code == 204

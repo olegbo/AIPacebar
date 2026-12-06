@@ -167,7 +167,10 @@ def create_app(settings: Settings | None = None, sender=None, *, enrollment_key:
         return JSONResponse(status_code=422, content={"detail": "Invalid request"})
 
     def credential(authorization, prefix):
-        match = re.fullmatch(r"Bearer (" + prefix + r"[A-Za-z0-9_-]{43})", authorization or "")
+        # An operator can import a pre-cloud reader digest for one known installation.
+        # Accept its old format only for readers, and only if a stored digest matches.
+        format_prefix = r"(?:r_)?" if prefix == "r_" else prefix
+        match = re.fullmatch(r"Bearer (" + format_prefix + r"[A-Za-z0-9_-]{43})", authorization or "")
         if not match:
             raise HTTPException(401, "Unauthorized")
         return digest(match[1])
