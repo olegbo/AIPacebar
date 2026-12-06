@@ -2,29 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 base=/var/www/aipacebar
-pg_bin=/usr/lib/postgresql/14/bin
 if ! id aipacebar >/dev/null 2>&1; then
     useradd --system --user-group --home-dir "$base" --shell /usr/sbin/nologin aipacebar
 fi
 install -d -o aipacebar -g aipacebar -m 0755 "$base" "$base/releases"
-install -d -o aipacebar -g aipacebar -m 0700 "$base/shared" "$base/run" "$base/pgdata"
+install -d -o aipacebar -g aipacebar -m 0700 "$base/shared"
 install -d -m 0755 /var/log/aipacebar /var/www/aipacebar-acme
-as_app() { (cd "$base" && runuser -u aipacebar -- "$@"); }
-if [[ ! -e "$base/pgdata/PG_VERSION" ]]; then
-    as_app "$pg_bin/initdb" -A peer --no-locale -E UTF8 -D "$base/pgdata"
-    cat >> "$base/pgdata/postgresql.conf" <<'CONF'
-listen_addresses = ''
-unix_socket_directories = '/var/www/aipacebar/run'
-unix_socket_permissions = 0700
-max_connections = 25
-shared_buffers = '32MB'
-CONF
-    as_app "$pg_bin/pg_ctl" -D "$base/pgdata" -l "$base/pgdata/bootstrap.log" -w start
-    trap 'as_app "$pg_bin/pg_ctl" -D "$base/pgdata" -m fast -w stop >/dev/null' EXIT
-    as_app "$pg_bin/createdb" -h "$base/run" aipacebar
-    as_app "$pg_bin/pg_ctl" -D "$base/pgdata" -m fast -w stop
-    trap - EXIT
-fi
 install -d -m 0755 /usr/local/libexec
 install -m 0755 aipacebar-release /usr/local/libexec/aipacebar-release
 visudo -cf jenkins-aipacebar.sudoers
