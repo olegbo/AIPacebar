@@ -16,6 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var layout = BarLayout(providers: [.claude])
     private var timers: [Timer] = []
     private let phoneSync = PhoneSyncPublisher()
+    private var cloudActionBusy = false
     private var phoneOnlyStates: [ProviderID: ProviderState] = [:]
     #if AIPACEBAR_APP_STORE
     private var codexAuthTask: Task<Void, Never>?
@@ -336,6 +337,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: language.text("Show in the menu bar", "Показывать в строке меню"), action: nil, keyEquivalent: ""))
         providerToggleItems().forEach(menu.addItem)
         menu.addItem(.separator())
+        var canPair = !cloudActionBusy
+        #if AIPACEBAR_APP_STORE
+        canPair = canPair && liveLayout == nil
+        #endif
+        if canPair {
+            menu.addItem(item(language.text("Connect iPhone…", "Подключить iPhone…"), #selector(connectPhone)))
+            if phoneSync.isCloudConfigured {
+                menu.addItem(item(language.text("Delete cloud sync data…", "Удалить данные облачной синхронизации…"),
+                                  #selector(deleteCloudData)))
+            }
+            menu.addItem(.separator())
+        }
         #if AIPACEBAR_APP_STORE
         let hasClaudeFolder = StoreAccess.hasClaudeFolder
         if liveLayout == nil {
@@ -376,6 +389,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             entry.state = layout.providers.contains(provider) ? .on : .off
             return entry
         }
+    }
+
+    @objc private func connectPhone() {
+        guard !cloudActionBusy else { return }
+        if !phoneSync.isCloudConfigured {
+            let alert = NSAlert()
+            alert.messageText = language.text("Connect iPhone", "Подключить iPhone")
+            alert.informativeText = language.text(
+                "AIPacebar will send usage percentages, reset times, and your work schedule to aipacebar.olegb.dev. Your Claude and Codex credentials stay on this Mac.",
+                "AIPacebar будет отправлять проценты использования, время сброса и рабочий график на aipacebar.olegb.dev. Данные входа в Claude и Codex останутся на этом Mac.")
+            alert.addButton(withTitle: language.text("Continue", "Продолжить"))
+            alert.addButton(withTitle: language.text("Cancel", "Отмена"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        cloudActionBusy = true
+        Task {
+            defer { cloudActionBusy = false }
+            do {
+                let code = try await phoneSync.cloudPairingCode()
+                refreshAll(restart: true)
+                let alert = NSAlert()
+                alert.messageText = language.text("iPhone pairing code", "Код подключения iPhone")
+                alert.informativeText = language.text("Paste this code into AIPacebar on your iPhone. It expires in five minutes.",
+                                                      "Вставьте код в AIPacebar на iPhone. Он действует пять минут.")
+                let field = NSTextField(string: code)
+                field.frame = NSRect(x: 0, y: 0, width: 345, height: 25)
+                field.isEditable = false
+                field.isSelectable = true
+                alert.accessoryView = field
+                alert.addButton(withTitle: language.text("Copy code", "Скопировать код"))
+                alert.addButton(withTitle: language.text("Close", "Закрыть"))
+                if alert.runModal() == .alertFirstButtonReturn {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(code, forType: .string)
+                }
+            } catch {
+                showCloudError()
+            }
+        }
+    }
+
+    @objc private func deleteCloudData() {
+        guard !cloudActionBusy else { return }
+        let alert = NSAlert()
+        alert.messageText = language.text("Delete cloud sync data?", "Удалить данные облачной синхронизации?")
+        alert.informativeText = language.text("This removes your readings and work schedule from the server and disconnects all paired iPhones.",
+                                              "Сервер удалит показатели и рабочий график. Все подключённые iPhone отключатся.")
+        alert.addButton(withTitle: language.text("Cancel", "Отмена"))
+        alert.addButton(withTitle: language.text("Delete", "Удалить"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        cloudActionBusy = true
+        Task {
+            defer { cloudActionBusy = false }
+            do { try await phoneSync.deleteCloudAccount() }
+            catch { showCloudError() }
+        }
+    }
+
+    private func showCloudError() {
+        let alert = NSAlert()
+        alert.messageText = language.text("Cloud sync is unavailable", "Облачная синхронизация недоступна")
+        alert.informativeText = language.text("Check your internet connection and try again.",
+                                              "Проверьте подключение к интернету и попробуйте ещё раз.")
+        alert.runModal()
     }
 
     private func item(_ title: String, _ action: Selector, key: String = "", target: AnyObject? = nil) -> NSMenuItem {

@@ -90,8 +90,10 @@ enum PhoneSync {
     private static let logger = Logger(subsystem: "dev.oleg.aipacebar.phone", category: "sync")
     private static var shared: UserDefaults? { UserDefaults(suiteName: "group.dev.oleg.aipacebar.phone") }
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    private static let cloud = URL(string: "https://aipacebar.olegb.dev")!
 
     static var config: Config? { load(Config.self, "config") }
+    static var isCloudPaired: Bool { config?.url == cloud }
     static var isDemo: Bool { shared?.bool(forKey: "demoMode") == true }
     static var visibleProviders: [UsageSource] {
         shared.map(PhoneProviders.load(from:)) ?? UsageSource.allCases
@@ -134,6 +136,30 @@ enum PhoneSync {
     }
 
     static func setDemo(_ enabled: Bool) { shared?.set(enabled, forKey: "demoMode") }
+
+    static func pairCloud(code: String) async throws {
+        struct Code: Encodable { let code: String }
+        struct Credentials: Decodable { let reader_key: String; let installation: UUID }
+        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard code.range(of: "^p_[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
+              let shared else { throw Failure.settings }
+        var request = URLRequest(url: cloud.appendingPathComponent("v1/pairing/redeem"), timeoutInterval: 12)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(Code(code: code))
+        let (data, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if status == 401 { throw Failure.unauthorized }
+        guard status == 201 else { throw Failure.server }
+        let issued = try JSONDecoder().decode(Credentials.self, from: data)
+        guard issued.reader_key.range(of: "^r_[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
+            throw Failure.server
+        }
+        clearReadings()
+        shared.removeObject(forKey: "registered")
+        save(Config(url: cloud, readerKey: issued.reader_key, installation: issued.installation), "config")
+        shared.set(false, forKey: "demoMode")
+    }
 
     private static func clearReadings() {
         shared?.removeObject(forKey: "lastReading")

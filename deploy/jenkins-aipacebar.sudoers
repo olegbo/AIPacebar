@@ -1,0 +1,2 @@
+jenkins ALL=(aipacebar) NOPASSWD: ALL
+jenkins ALL=(root) NOPASSWD: /usr/bin/supervisorctl restart aipacebar\:aipacebar-web, /usr/bin/supervisorctl stop aipacebar\:aipacebar-web

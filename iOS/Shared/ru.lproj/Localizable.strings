@@ -29,3 +29,12 @@
 "Last reading: %@ ago" = "Последний замер %@ назад";
 "%@ out of 7 used, %@ of 7 days elapsed." = "Израсходовано %1$@ из 7, прошло %2$@ из 7 дней.";
 "%@ out of 7 used, %@ of 7 days elapsed. Out of date." = "Израсходовано %1$@ из 7, прошло %2$@ из 7 дней. Данные устарели.";
+
+"Connected via cloud" = "Подключено через облако";
+"Pairing code" = "Код подключения";
+"Connect iPhone" = "Подключить iPhone";
+"On your Mac, choose Connect iPhone from the AIPacebar menu and paste the code here." = "В меню AIPacebar на Mac выберите «Подключить iPhone» и вставьте сюда код.";
+"Manual connection" = "Ручное подключение";
+"This code has expired or was already used. Get a new code on your Mac." = "Код истёк или уже использован. Получите новый код на Mac.";
+"Check the pairing code." = "Проверьте код подключения.";
+"Could not connect. Check your internet connection and try again." = "Не удалось подключиться. Проверьте интернет и попробуйте ещё раз.";

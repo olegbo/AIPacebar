@@ -15,6 +15,8 @@ struct SetupView: View {
     @State private var demoMode = PhoneSync.isDemo
     @State private var status: LocalizedStringKey?
     @State private var busy = false
+    @State private var pairing = false
+    @State private var pairingCode = ""
 
     private var visibleProviders: [UsageSource] {
         UsageSource.allCases.filter(selectedProviders.contains)
@@ -59,25 +61,38 @@ struct SetupView: View {
                 } footer: {
                     Text("This also controls your iPhone widgets. It does not change your Mac.")
                 }
-                Section("Connect to your Mac") {
-                    TextField("Server URL", text: $url, prompt: Text("http://mac.local:8766"))
-                        .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                    SecureField("Reader key", text: $readerKey)
+                Section {
+                    if PhoneSync.isCloudPaired { Text("Connected via cloud") }
+                    SecureField("Pairing code", text: $pairingCode)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    Button("Save and refresh") {
-                        do {
-                            try PhoneSync.configure(url: url, readerKey: readerKey)
-                            demoMode = false
-                            current = PhoneSync.cached
-                            status = nil
-                            WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
-                            Task { await refresh() }
-                        } catch {
-                            status = "Check the server URL and reader key"
+                    Button("Connect iPhone") { Task { await pair() } }
+                        .disabled(pairing || busy || pairingCode.isEmpty)
+                    if let status { Text(status).foregroundStyle(.secondary) }
+                } header: {
+                    Text("Connect to your Mac")
+                } footer: {
+                    Text("On your Mac, choose Connect iPhone from the AIPacebar menu and paste the code here.")
+                }
+                Section("Manual connection") {
+                    if !PhoneSync.isCloudPaired {
+                        TextField("Server URL", text: $url, prompt: Text("http://mac.local:8766"))
+                            .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                        SecureField("Reader key", text: $readerKey)
+                            .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        Button("Save and refresh") {
+                            do {
+                                try PhoneSync.configure(url: url, readerKey: readerKey)
+                                demoMode = false
+                                current = PhoneSync.cached
+                                status = nil
+                                WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
+                                Task { await refresh() }
+                            } catch {
+                                status = "Check the server URL and reader key"
+                            }
                         }
+                        .disabled(busy || pairing)
                     }
-                    .disabled(busy)
-                    if !busy, let status { Text(status).foregroundStyle(.secondary) }
                     Button(demoMode ? "Exit demo" : "Try demo without a Mac") {
                         demoMode.toggle()
                         PhoneSync.setDemo(demoMode)
@@ -86,7 +101,7 @@ struct SetupView: View {
                         WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
                         if !demoMode && PhoneSync.config != nil { Task { await refresh() } }
                     }
-                    .disabled(busy)
+                    .disabled(busy || pairing)
                 }
                 Section {
                     Text("Add the AIPacebar rectangle below the clock on your Lock Screen.")
@@ -116,6 +131,27 @@ struct SetupView: View {
     }
 
     @MainActor
+    private func pair() async {
+        guard !pairing, !busy else { return }
+        pairing = true
+        defer { pairing = false }
+        do {
+            try await PhoneSync.pairCloud(code: pairingCode)
+            pairingCode = ""
+            demoMode = false
+            current = PhoneSync.cached
+            status = nil
+            WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
+            await refresh()
+        } catch PhoneSync.Failure.unauthorized {
+            status = "This code has expired or was already used. Get a new code on your Mac."
+        } catch PhoneSync.Failure.settings {
+            status = "Check the pairing code."
+        } catch {
+            status = "Could not connect. Check your internet connection and try again."
+        }
+    }
+
     private func refresh(reloadWidget: Bool = true) async {
         guard !busy else { return }
         busy = true
