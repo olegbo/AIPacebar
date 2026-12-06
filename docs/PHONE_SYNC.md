@@ -89,7 +89,7 @@ iOS-бета находится в отдельной [карточке AIPaceba
 Apple автоматически раздаёт новые iPhone-сборки группе **AIPacebar Internal Auto** после обработки. Для сборок из Xcode Cloud нужно отдельно проверить назначение. Скрипт загрузки считывает номер и версию из архива, ждёт обработки Apple и проверяет доступность именно этой сборки. Если её ещё нет в группе, скрипт добавляет её. Нужны `ASC_KEY_PATH`, `ASC_KEY_ID` и `ASC_ISSUER_ID` для команды AIPacebar. Старая группа **AIPacebar Internal** сохранена, новые сборки вручную туда добавлять не нужно. [Правила автораздачи Apple](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers).
 
 ```sh
-./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive
+fastlane ios beta   # архив, загрузка и проверка группы, см. BUILD.md
 ```
 
 Если архив уже загружен через Xcode, повторно загружать его не нужно. Передайте фактическую версию и номер сборки:

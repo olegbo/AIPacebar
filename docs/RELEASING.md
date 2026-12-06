@@ -23,6 +23,8 @@ NOTARY_PROFILE='…' ./scripts/package-release.sh --notarize
 
 ## Mac App Store
 
+Коротко: `fastlane mac release` собирает архив, загружает dSYM в Sentry, экспортирует pkg и отправляет его в App Store Connect. Подробности есть в [BUILD.md](BUILD.md#mac-app-store). Ниже описано, что делает каждый шаг.
+
 Работаем с существующей [карточкой AIPacebar в App Store Connect](https://appstoreconnect.apple.com/apps/6841218762/distribution/macos/version/inflight). Её Apple ID — `6841218762`, Bundle ID — `dev.oleg.aipacebar`. В App Store Connect и Xcode выбирайте команду, которой принадлежит эта карточка. В командах сборки ниже указан её Team ID `XCM3V46RCT`.
 
 Для тестов APNs выбирайте эту же команду в Apple Push Notifications Console и подписывайте тестовую сборку в ней. Если в консоли открыта другая команда, переключите команду или Apple Account. Не меняйте команду подписи ради доступа к консоли.
@@ -58,32 +60,4 @@ Codex app-server входит только в Store-сборку. Скрипт �
 
 ## TestFlight для iPhone
 
-Сборку подписываем командой `XCM3V46RCT`. Выберите следующий свободный номер
-сборки в App Store Connect. Номер меняется одновременно у приложения и виджета.
-
-```bash
-BUILD_NUMBER=12
-xcodegen generate --spec iOS/project.yml
-xcodebuild -project iOS/AIPacebarPhone.xcodeproj -scheme AIPacebarPhone \
-  -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath "$PWD/build/AIPacebarPhone.xcarchive" \
-  "CURRENT_PROJECT_VERSION=$BUILD_NUMBER" CODE_SIGN_STYLE=Manual \
-  'CODE_SIGN_IDENTITY=Apple Distribution' \
-  'PACE_IOS_APP_PROFILE=AIPacebar Phone App Store' \
-  'PACE_IOS_WIDGET_PROFILE=AIPacebar Widget App Store' archive
-
-./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive
-```
-
-Перед загрузкой задайте `ASC_KEY_PATH`, `ASC_KEY_ID` и `ASC_ISSUER_ID` для команды
-AIPacebar. Скрипт экспортирует IPA локально, загружает её через Fastlane и
-проверяет, что сборка доступна в `AIPacebar Internal Auto`. Эта сборка
-предназначена для внутренних тестеров. Для сборки, которую можно отправить на
-публичное ревью, используйте `--app-store` перед путём к архиву. Этот параметр
-меняет экспорт, но не отправляет сборку на ревью. Если Apple уже приняла IPA, но проверка
-доступности не дождалась обработки, не загружайте её повторно:
-
-```bash
-uv run --project service --locked python scripts/testflight-internal.py \
-  --version 0.1.0 --build "$BUILD_NUMBER" --wait-seconds 600 --apply
-```
+Сборка и загрузка одной командой `fastlane ios beta`. Номер сборки берётся автоматически. Подготовка ключей, ручной путь и типичные ошибки описаны в [BUILD.md](BUILD.md#iphone).

@@ -64,6 +64,19 @@ swift test
 
 Для релиза и Mac App Store см. [подготовку к публикации](docs/RELEASING.md). Исходник иконки — [SVG](Assets/AIPacebar.svg). Чтобы обновить PNG после правки SVG, выполните `rsvg-convert -w 1024 -h 1024 Assets/AIPacebar.svg -o Assets/AIPacebar.png`, затем запустите `./scripts/build-icons.sh`.
 
+## Сборка и загрузка в Apple
+
+iPhone- и Mac-сборки собираются и загружаются в App Store Connect через fastlane. Номер сборки лейн берёт сам: последний номер в App Store Connect плюс один.
+
+```sh
+cp fastlane/.env.example fastlane/.env  # один раз: ASC_KEY_ID, ASC_ISSUER_ID, для Mac ещё SENTRY_*
+fastlane ios beta                       # iPhone → TestFlight для внутренних тестеров
+fastlane ios release                    # iPhone, сборка для ревью; submit:true отправит на ревью
+fastlane mac release                    # Mac App Store: архив, dSYM в Sentry, pkg, загрузка
+```
+
+Сертификаты, профили, ключ App Store Connect, ручной путь без fastlane и частые ошибки описаны в [BUILD.md](docs/BUILD.md).
+
 ## Поддержка и лицензия
 
 [Загрузки](https://github.com/olegbo/AIPacebar/releases) · [Сообщить об ошибке](https://github.com/olegbo/AIPacebar/issues) · [Конфиденциальность](docs/PRIVACY.md) · [MIT](LICENSE)

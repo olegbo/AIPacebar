@@ -1,29 +1,143 @@
 skip_docs
 default_platform(:ios)
 
+require "yaml"
+
+ROOT = File.expand_path("..", __dir__)
+TEAM_ID = "XCM3V46RCT"
+PHONE = { bundle: "dev.oleg.aipacebar.phone", apple_id: "6843359513", platform: "ios" }.freeze
+MAC = { bundle: "dev.oleg.aipacebar", apple_id: "6841218762", platform: "osx" }.freeze
+PHONE_ARCHIVE = File.join(ROOT, "build/AIPacebarPhone.xcarchive")
+MAC_PKG = File.join(ROOT, "build/store-export/AIPacebar.pkg")
+SENTRY_DEFAULTS = {
+  "SENTRY_URL" => "https://sentry.olegb.dev",
+  "SENTRY_ORG" => "sentryolegbdev",
+  "SENTRY_PROJECT" => "aipacebar"
+}.freeze
+
+# Reads ASC_KEY_ID / ASC_ISSUER_ID (and optionally ASC_KEY_PATH) from the
+# environment or fastlane/.env. Exports the absolute key path for the shell scripts.
+def asc_api_key
+  key_id = ENV["ASC_KEY_ID"].to_s
+  issuer = ENV["ASC_ISSUER_ID"].to_s
+  UI.user_error!("Set ASC_KEY_ID and ASC_ISSUER_ID (see fastlane/.env.example)") if key_id.empty? || issuer.empty?
+  path = ENV["ASC_KEY_PATH"].to_s
+  path = "~/.appstoreconnect/private_keys/AuthKey_#{key_id}.p8" if path.empty?
+  path = File.expand_path(path)
+  UI.user_error!("App Store Connect key not found: #{path}") unless File.file?(path)
+  ENV["ASC_KEY_PATH"] = path
+  app_store_connect_api_key(key_id: key_id, issuer_id: issuer, key_filepath: path,
+                            duration: 1200, in_house: false)
+end
+
+def next_build_number(app, explicit)
+  return Integer(explicit) unless explicit.to_s.empty?
+  latest = latest_testflight_build_number(app_identifier: app[:bundle], platform: app[:platform],
+                                          initial_build_number: 0)
+  number = latest.to_i + 1
+  UI.important("Next free #{app[:platform]} build number: #{number}")
+  number
+end
+
+def project_version(spec)
+  YAML.load_file(File.join(ROOT, spec)).dig("settings", "base", "MARKETING_VERSION").to_s
+end
+
+def run_script(*args)
+  sh(File.join(ROOT, "scripts", args.first), *args.drop(1))
+end
+
+def submit_for_review(app, version, build)
+  upload_to_app_store(
+    app_identifier: app[:bundle], platform: app[:platform], app_version: version,
+    build_number: build.to_s, skip_binary_upload: true, skip_metadata: true,
+    skip_screenshots: true, submit_for_review: true, automatic_release: false,
+    run_precheck_before_submit: false, force: true,
+    submission_information: { add_id_info_uses_idfa: false }
+  )
+end
+
+def phone_upload(options, app_store:)
+  asc_api_key
+  build = next_build_number(PHONE, options[:build])
+  version = options[:version].to_s.empty? ? project_version("iOS/project.yml") : options[:version].to_s
+  ENV["BUILD_NUMBER"] = build.to_s
+  ENV["APP_VERSION"] = version
+  ENV["PHONE_ARCHIVE_PATH"] = PHONE_ARCHIVE
+  run_script("archive-phone.sh")
+  run_script("upload-phone-testflight.sh", *(app_store ? ["--app-store"] : []), PHONE_ARCHIVE)
+  submit_for_review(PHONE, version, build) if options[:submit]
+  UI.success("iPhone #{version} (#{build}) uploaded")
+end
+
 platform :ios do
-  desc "Upload the signed AIPacebar iPhone IPA to TestFlight"
+  desc "Archive the iPhone app and upload it to TestFlight for internal testers"
+  desc "Options: build:<n> (default: latest + 1), version:<x.y.z> (default: iOS/project.yml)"
+  lane :beta do |options|
+    phone_upload(options, app_store: false)
+  end
+
+  desc "Archive an App Store eligible iPhone build and upload it to App Store Connect"
+  desc "Options: build:<n>, version:<x.y.z>, submit:true to send the version to App Review"
+  lane :release do |options|
+    phone_upload(options, app_store: true)
+  end
+
+  desc "Upload an already exported iPhone IPA (used by scripts/upload-phone-testflight.sh)"
   lane :iphone_testflight do |options|
     ipa = options[:ipa]
     UI.user_error!("Pass the exported IPA as ipa:<path>") if ipa.to_s.empty? || !File.file?(ipa)
-
-    api_key = app_store_connect_api_key(
-      key_id: ENV.fetch("ASC_KEY_ID"),
-      issuer_id: ENV.fetch("ASC_ISSUER_ID"),
-      key_filepath: ENV.fetch("ASC_KEY_PATH"),
-      duration: 1200,
-      in_house: false
-    )
-
     upload_to_testflight(
-      api_key: api_key,
-      ipa: ipa,
-      app_identifier: "dev.oleg.aipacebar.phone",
-      apple_id: "6843359513",
-      app_platform: "ios",
-      skip_waiting_for_build_processing: true,
-      distribute_external: false,
-      notify_external_testers: false
+      api_key: asc_api_key, ipa: ipa, app_identifier: PHONE[:bundle], apple_id: PHONE[:apple_id],
+      app_platform: "ios", skip_waiting_for_build_processing: true,
+      distribute_external: false, notify_external_testers: false
     )
+  end
+
+  desc "Print the next free iPhone build number"
+  lane :next_build do
+    asc_api_key
+    next_build_number(PHONE, nil)
+  end
+end
+
+platform :mac do
+  desc "Archive the Mac App Store build, upload its dSYMs to Sentry, export the pkg and upload it"
+  desc "Options: build:<n>, version:<x.y>, submit:true for App Review, no_sentry:true for a build without crash reports"
+  lane :release do |options|
+    if ENV["SENTRY_DSN"].to_s.empty? && !options[:no_sentry]
+      UI.user_error!("Set SENTRY_DSN (Client Keys of the aipacebar project) or pass no_sentry:true")
+    end
+    asc_api_key
+    build = next_build_number(MAC, options[:build])
+    version = options[:version].to_s.empty? ? project_version("project.yml") : options[:version].to_s
+    ENV["APPLE_TEAM_ID"] = TEAM_ID
+    ENV["APP_BUILD_NUMBER"] = build.to_s
+    ENV["APP_VERSION"] = version
+    run_script("archive-store.sh")
+
+    if ENV["SENTRY_DSN"].to_s.empty?
+      UI.important("No SENTRY_DSN: skipping dSYM upload")
+    elsif ENV["SENTRY_AUTH_TOKEN"].to_s.empty?
+      UI.user_error!("Set SENTRY_AUTH_TOKEN to upload the dSYMs of this archive")
+    else
+      SENTRY_DEFAULTS.each { |name, value| ENV[name] = value if ENV[name].to_s.empty? }
+      run_script("upload-store-symbols.sh")
+    end
+
+    run_script("export-store.sh")
+    upload_to_testflight(
+      api_key: lane_context[SharedValues::APP_STORE_CONNECT_API_KEY], pkg: MAC_PKG,
+      app_identifier: MAC[:bundle], apple_id: MAC[:apple_id], app_platform: "osx",
+      skip_waiting_for_build_processing: !options[:submit], distribute_external: false
+    )
+    submit_for_review(MAC, version, build) if options[:submit]
+    UI.success("Mac #{version} (#{build}) uploaded")
+  end
+
+  desc "Print the next free Mac build number"
+  lane :next_build do
+    asc_api_key
+    next_build_number(MAC, nil)
   end
 end

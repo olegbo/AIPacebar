@@ -6,6 +6,7 @@ build/
 .env
 .env.*
 !/service/.env.example
+!/fastlane/.env.example
 *.p12
 *.p8
 *.provisionprofile
