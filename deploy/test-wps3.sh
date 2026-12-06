@@ -20,4 +20,4 @@ export PACE_TEST_DATABASE_URL="postgresql:///postgres?host=$tmp"
 export PACE_TEST_REDIS_URL="unix://$tmp/redis.sock?db=0"
 cd "$root/service"
 uv sync --locked --python 3.12
-uv run --no-sync pytest -q --junitxml="$root/build/cloud-tests.xml"
+uv run --no-sync python -m pytest -q --junitxml="$root/build/cloud-tests.xml"
