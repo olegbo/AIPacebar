@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Installed root-owned. Jenkins invokes this fixed command as aipacebar.
+set -euo pipefail
+base=/var/www/aipacebar
+read -r action revision
+[[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+release=$base/releases/$revision
+case "$action" in
+    prepare)
+        mkdir -p "$release"
+        tar -x --strip-components=1 --no-same-owner -C "$release"
+        cd "$release"
+        /usr/local/bin/uv sync --locked --no-dev --python 3.12
+        ;;
+    switch)
+        test -x "$release/.venv/bin/uvicorn"
+        ln -sfn "$release" "$base/current.next"
+        mv -Tf "$base/current.next" "$base/current"
+        ;;
+    remove)
+        [[ "$(readlink "$base/current")" == "$release" ]]
+        rm -f "$base/current"
+        ;;
+    *) exit 2 ;;
+esac

@@ -16,6 +16,7 @@ pipeline {
             }
         }
         stage('Deploy production') {
+            when { expression { fileExists('/etc/aipacebar-deploy.ready') } }
             steps {
                 sh 'bash deploy/jenkins-deploy.sh'
             }

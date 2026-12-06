@@ -25,6 +25,8 @@ CONF
     as_app "$pg_bin/pg_ctl" -D "$base/pgdata" -m fast -w stop
     trap - EXIT
 fi
+install -d -m 0755 /usr/local/libexec
+install -m 0755 aipacebar-release /usr/local/libexec/aipacebar-release
 visudo -cf jenkins-aipacebar.sudoers
 install -m 0440 jenkins-aipacebar.sudoers /etc/sudoers.d/jenkins-aipacebar
 if [[ ! -s /etc/letsencrypt/live/aipacebar.olegb.dev/fullchain.pem ]]; then
