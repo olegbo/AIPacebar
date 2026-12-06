@@ -1,18 +1,14 @@
 "Waiting for a new window" = "Ждём новый лимит";
 "Reading is out of date" = "Данные устарели";
 "No reading yet" = "Пока нет данных";
-"Connect to your Mac" = "Подключение к Mac";
-"Server URL" = "Адрес сервиса";
 "Reader key" = "Ключ чтения";
 "Save and refresh" = "Сохранить и обновить";
-"Check the server URL and reader key" = "Проверьте адрес сервиса и ключ чтения";
 "Add the AIPacebar rectangle below the clock on your Lock Screen." = "Добавьте прямоугольный виджет AIPacebar под часами на экране блокировки.";
 "Reader key was rejected" = "Сервис не принял ключ чтения";
 "Could not reach the AIPacebar service" = "Нет связи с сервисом AIPacebar";
 "Out of date" = "Данные устарели";
 "Demo data" = "Пример данных";
 "Exit demo" = "Выйти из демо";
-"Try demo without a Mac" = "Открыть демо без Mac";
 "Weekly limit used" = "Использовано за неделю";
 "%@, weekly limit used" = "%@, использовано за неделю";
 "Demo" = "Демо";
@@ -30,11 +26,8 @@
 "%@ out of 7 used, %@ of 7 days elapsed." = "Израсходовано %1$@ из 7, прошло %2$@ из 7 дней.";
 "%@ out of 7 used, %@ of 7 days elapsed. Out of date." = "Израсходовано %1$@ из 7, прошло %2$@ из 7 дней. Данные устарели.";
 
-"Connected via cloud" = "Подключено через облако";
-"Pairing code" = "Код подключения";
-"Connect iPhone" = "Подключить iPhone";
-"On your Mac, choose Connect iPhone from the AIPacebar menu and paste the code here." = "В меню AIPacebar на Mac выберите «Подключить iPhone» и вставьте сюда код.";
-"Manual connection" = "Ручное подключение";
-"This code has expired or was already used. Get a new code on your Mac." = "Код истёк или уже использован. Получите новый код на Mac.";
-"Check the pairing code." = "Проверьте код подключения.";
 "Could not connect. Check your internet connection and try again." = "Не удалось подключиться. Проверьте интернет и попробуйте ещё раз.";
+"Access" = "Доступ";
+"Key saved" = "Ключ сохранён";
+"Check the reader key" = "Проверьте ключ чтения";
+"Try demo" = "Открыть демо";

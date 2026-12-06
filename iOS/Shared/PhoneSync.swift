@@ -92,8 +92,13 @@ enum PhoneSync {
     private static let session = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
     private static let cloud = URL(string: "https://aipacebar.olegb.dev")!
 
-    static var config: Config? { load(Config.self, "config") }
-    static var isCloudPaired: Bool { config?.url == cloud }
+    private static var savedConfig: Config? { load(Config.self, "config") }
+    static var config: Config? {
+        guard let saved = savedConfig,
+              saved.url == cloud || saved.url.absoluteString == cloud.absoluteString + "/" else { return nil }
+        return Config(url: cloud, readerKey: saved.readerKey, installation: saved.installation)
+    }
+    static var previousReaderKey: String { config == nil ? savedConfig?.readerKey ?? "" : "" }
     static var isDemo: Bool { shared?.bool(forKey: "demoMode") == true }
     static var visibleProviders: [UsageSource] {
         shared.map(PhoneProviders.load(from:)) ?? UsageSource.allCases
@@ -102,7 +107,10 @@ enum PhoneSync {
     static func saveVisibleProviders(_ providers: Set<UsageSource>) {
         if let shared { PhoneProviders.save(providers, to: shared) }
     }
-    static var cached: Readings { isDemo ? demoReadings() : liveCache }
+    static var cached: Readings {
+        if isDemo { return demoReadings() }
+        return config == nil ? .init(items: []) : liveCache
+    }
     private static var liveCache: Readings {
         if let readings = load(Readings.self, "readings") { return readings }
         return .init(items: load(Reading.self, "lastReading").map { [$0] } ?? [])
@@ -118,31 +126,29 @@ enum PhoneSync {
         if let data = try? JSONEncoder().encode(value) { shared?.set(data, forKey: key) }
     }
 
-    static func configure(url: String, readerKey: String) throws {
-        let cleanedKey = readerKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let endpoint = URL(string: url.trimmingCharacters(in: .whitespacesAndNewlines)),
-              let host = endpoint.host?.lowercased(),
-              endpoint.user == nil, endpoint.password == nil, endpoint.query == nil, endpoint.fragment == nil,
-              endpoint.path.isEmpty || endpoint.path == "/",
-              endpoint.scheme == "https" || (endpoint.scheme == "http" && localHost(host)),
-              cleanedKey.utf8.count >= 32, !cleanedKey.contains(where: \.isWhitespace),
-              shared != nil else { throw Failure.settings }
-        if config?.url != endpoint || config?.readerKey != cleanedKey {
-            clearReadings()
-            shared?.removeObject(forKey: "registered")
+    static func connect(_ input: String) async throws {
+        let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key.hasPrefix("p_"), key.utf8.count == 45 {
+            try await pairCloud(code: key)
+            return
         }
-        save(Config(url: endpoint, readerKey: cleanedKey, installation: config?.installation ?? UUID()), "config")
-        shared?.set(false, forKey: "demoMode")
+        guard key.range(of: "^(?:r_)?[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
+            throw Failure.settings
+        }
+        let proposed = Config(url: cloud, readerKey: key, installation: savedConfig?.installation ?? UUID())
+        let (_, response) = try await session.data(for: request(proposed, path: "v1/view"))
+        let code = (response as? HTTPURLResponse)?.statusCode
+        if code == 401 { throw Failure.unauthorized }
+        guard code == 200 else { throw Failure.server }
+        try saveConnection(proposed)
     }
 
     static func setDemo(_ enabled: Bool) { shared?.set(enabled, forKey: "demoMode") }
 
-    static func pairCloud(code: String) async throws {
+    private static func pairCloud(code: String) async throws {
         struct Code: Encodable { let code: String }
         struct Credentials: Decodable { let reader_key: String; let installation: UUID }
-        let code = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard code.range(of: "^p_[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil,
-              let shared else { throw Failure.settings }
+        guard code.range(of: "^p_[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else { throw Failure.settings }
         var request = URLRequest(url: cloud.appendingPathComponent("v1/pairing/redeem"), timeoutInterval: 12)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -155,9 +161,16 @@ enum PhoneSync {
         guard issued.reader_key.range(of: "^r_[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
             throw Failure.server
         }
-        clearReadings()
-        shared.removeObject(forKey: "registered")
-        save(Config(url: cloud, readerKey: issued.reader_key, installation: issued.installation), "config")
+        try saveConnection(Config(url: cloud, readerKey: issued.reader_key, installation: issued.installation))
+    }
+
+    private static func saveConnection(_ credentials: Config) throws {
+        guard let shared else { throw Failure.settings }
+        if savedConfig != credentials {
+            clearReadings()
+            shared.removeObject(forKey: "registered")
+        }
+        save(credentials, "config")
         shared.set(false, forKey: "demoMode")
     }
 
@@ -175,16 +188,8 @@ enum PhoneSync {
         ])
     }
 
-    private static func localHost(_ host: String) -> Bool {
-        if host.hasSuffix(".local") || host == "localhost" { return true }
-        let bytes = host.split(separator: ".").compactMap { UInt8($0) }
-        guard bytes.count == 4, host.split(separator: ".").count == 4 else { return false }
-        return bytes[0] == 10 || bytes[0] == 127 || (bytes[0] == 192 && bytes[1] == 168)
-            || (bytes[0] == 172 && (16...31).contains(bytes[1]))
-    }
-
     private static func request(_ config: Config, path: String) -> URLRequest {
-        var request = URLRequest(url: config.url.appendingPathComponent(path),
+        var request = URLRequest(url: cloud.appendingPathComponent(path),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
         request.setValue("Bearer \(config.readerKey)", forHTTPHeaderField: "Authorization")
         return request
@@ -214,7 +219,7 @@ enum PhoneSync {
         guard let config else { throw Failure.settings }
         let (data, response) = try await session.data(for: request(config, path: "v1/view"))
         guard self.config == config, !isDemo else { return cached }
-        let code = try status(response)
+        guard try status(response) == 200 else { throw Failure.server }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer().decode(String.self)
@@ -225,32 +230,8 @@ enum PhoneSync {
             guard let date = format.date(from: value) else { throw Failure.server }
             return date
         }
-        let incoming: [Reading]
-        let incomingDisplay: DisplayState?
-        switch code {
-        case 200:
-            let view = try decoder.decode(PhoneViewResponse.self, from: data)
-            incoming = view.readings
-            incomingDisplay = view.display
-        case 404:
-            // Older gateways may provide only readings (or just the Codex reading).
-            let (snapshots, snapshotsResponse) = try await session.data(for: request(config, path: "v1/snapshots"))
-            guard self.config == config, !isDemo else { return cached }
-            switch try status(snapshotsResponse) {
-            case 200: incoming = try decoder.decode([Reading].self, from: snapshots)
-            case 404:
-                let (legacy, legacyResponse) = try await session.data(for: request(config, path: "v1/snapshot"))
-                guard self.config == config, !isDemo else { return cached }
-                switch try status(legacyResponse) {
-                case 200: incoming = [try decoder.decode(Reading.self, from: legacy)]
-                case 404: incoming = []
-                default: throw Failure.server
-                }
-            default: throw Failure.server
-            }
-            incomingDisplay = nil
-        default: throw Failure.server
-        }
+        let view = try decoder.decode(PhoneViewResponse.self, from: data)
+        let incomingDisplay = view.display
         guard self.config == config, !isDemo else { return cached }
         let previous = liveCache
         let display: DisplayState?
@@ -260,7 +241,7 @@ enum PhoneSync {
             display = incomingDisplay
         }
         let result = Readings(items: UsageSource.allCases.compactMap { source in
-            guard let new = incoming.first(where: { $0.source == source }) else { return nil }
+            guard let new = view.readings.first(where: { $0.source == source }) else { return nil }
             if let old = previous[source], old.observedAt > new.observedAt { return old }
             return new
         }, display: display)

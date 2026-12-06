@@ -8,15 +8,13 @@ struct PhoneApp: App {
 
 struct SetupView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var url = PhoneSync.config?.url.absoluteString ?? ""
-    @State private var readerKey = PhoneSync.config?.readerKey ?? ""
+    @State private var readerKey = PhoneSync.previousReaderKey
     @State private var current = PhoneSync.cached
     @State private var selectedProviders = Set(PhoneSync.visibleProviders)
     @State private var demoMode = PhoneSync.isDemo
     @State private var status: LocalizedStringKey?
     @State private var busy = false
-    @State private var pairing = false
-    @State private var pairingCode = ""
+    @State private var saving = false
 
     private var visibleProviders: [UsageSource] {
         UsageSource.allCases.filter(selectedProviders.contains)
@@ -62,38 +60,20 @@ struct SetupView: View {
                     Text("This also controls your iPhone widgets. It does not change your Mac.")
                 }
                 Section {
-                    if PhoneSync.isCloudPaired { Text("Connected via cloud") }
-                    SecureField("Pairing code", text: $pairingCode)
+                    SecureField("Reader key", text: $readerKey)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    Button("Connect iPhone") { Task { await pair() } }
-                        .disabled(pairing || busy || pairingCode.isEmpty)
+                        .submitLabel(.done)
+                        .onSubmit { Task { await saveKey() } }
+                    Button("Save and refresh") { Task { await saveKey() } }
+                        .disabled(saving || busy || readerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if let status { Text(status).foregroundStyle(.secondary) }
                 } header: {
-                    Text("Connect to your Mac")
+                    Text("Access")
                 } footer: {
-                    Text("On your Mac, choose Connect iPhone from the AIPacebar menu and paste the code here.")
+                    if PhoneSync.config != nil { Text("Key saved") }
                 }
-                Section("Manual connection") {
-                    if !PhoneSync.isCloudPaired {
-                        TextField("Server URL", text: $url, prompt: Text("http://mac.local:8766"))
-                            .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
-                        SecureField("Reader key", text: $readerKey)
-                            .autocorrectionDisabled().textInputAutocapitalization(.never)
-                        Button("Save and refresh") {
-                            do {
-                                try PhoneSync.configure(url: url, readerKey: readerKey)
-                                demoMode = false
-                                current = PhoneSync.cached
-                                status = nil
-                                WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
-                                Task { await refresh() }
-                            } catch {
-                                status = "Check the server URL and reader key"
-                            }
-                        }
-                        .disabled(busy || pairing)
-                    }
-                    Button(demoMode ? "Exit demo" : "Try demo without a Mac") {
+                Section {
+                    Button(demoMode ? "Exit demo" : "Try demo") {
                         demoMode.toggle()
                         PhoneSync.setDemo(demoMode)
                         current = PhoneSync.cached
@@ -101,9 +81,7 @@ struct SetupView: View {
                         WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
                         if !demoMode && PhoneSync.config != nil { Task { await refresh() } }
                     }
-                    .disabled(busy || pairing)
-                }
-                Section {
+                    .disabled(busy || saving)
                     Text("Add the AIPacebar rectangle below the clock on your Lock Screen.")
                         .foregroundStyle(.secondary)
                 }
@@ -112,7 +90,7 @@ struct SetupView: View {
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 while !Task.isCancelled {
-                    if !PhoneSync.isDemo && PhoneSync.config != nil { await refresh(reloadWidget: false) }
+                    if !saving, !PhoneSync.isDemo, PhoneSync.config != nil { await refresh(reloadWidget: false) }
                     do { try await Task.sleep(for: .seconds(60)) }
                     catch { return }
                 }
@@ -131,29 +109,29 @@ struct SetupView: View {
     }
 
     @MainActor
-    private func pair() async {
-        guard !pairing, !busy else { return }
-        pairing = true
-        defer { pairing = false }
+    private func saveKey() async {
+        guard !saving, !busy, !readerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        saving = true
+        defer { saving = false }
         do {
-            try await PhoneSync.pairCloud(code: pairingCode)
-            pairingCode = ""
+            try await PhoneSync.connect(readerKey)
+            readerKey = ""
             demoMode = false
             current = PhoneSync.cached
             status = nil
             WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
             await refresh()
         } catch PhoneSync.Failure.unauthorized {
-            status = "This code has expired or was already used. Get a new code on your Mac."
+            status = "Reader key was rejected"
         } catch PhoneSync.Failure.settings {
-            status = "Check the pairing code."
+            status = "Check the reader key"
         } catch {
             status = "Could not connect. Check your internet connection and try again."
         }
     }
 
     private func refresh(reloadWidget: Bool = true) async {
-        guard !busy else { return }
+        guard !busy, PhoneSync.config != nil || PhoneSync.isDemo else { return }
         busy = true
         defer { busy = false }
         do {
