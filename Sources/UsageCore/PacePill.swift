@@ -1,9 +1,16 @@
 import Foundation
 
-/// Two positions on the same seven-unit scale: weekly quota and elapsed time.
+/// Quota used and time elapsed, compared as fractions of the same window.
 public struct PacePill: Equatable, Sendable {
     public static let days = 7
     public static let duration = TimeInterval(days * 86_400)
+
+    public enum Status: Equatable, Sendable {
+        case underPace, onPace, overPace
+    }
+
+    /// An inclusive band of five percentage points on either side of the expected pace.
+    private static let paceTolerance = 0.05
 
     public let used: Double
     public let elapsed: Double
@@ -22,6 +29,14 @@ public struct PacePill: Equatable, Sendable {
     public var usedUnits: String { Self.units(used) }
     public var elapsedUnits: String { Self.units(elapsed) }
     public var label: String { "\(usedUnits) vs \(elapsedUnits)/\(Self.days)" }
+    public var percentLabel: String { "\(Int((used * 100).rounded()))% vs \(Int((elapsed * 100).rounded()))%" }
+    public var status: Status { Self.status(used: used, elapsed: elapsed) }
+
+    static func status(used: Double, elapsed: Double) -> Status {
+        let difference = used - elapsed
+        if abs(difference) <= paceTolerance + Double.ulpOfOne { return .onPace }
+        return difference < 0 ? .underPace : .overPace
+    }
 
     private static func units(_ fraction: Double) -> String {
         let tenths = Int((fraction * Double(days * 10)).rounded())

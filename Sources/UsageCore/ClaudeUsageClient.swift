@@ -24,7 +24,7 @@ public struct ClaudeUsageClient: UsageProvider {
         self.now = now
     }
 
-    public func fetchWeekly() async throws -> LimitWindow {
+    public func fetchLimit() async throws -> LimitWindow {
         let file: SnapshotFile
         do {
             file = try readSnapshot()

@@ -12,7 +12,7 @@ import Testing
 
     @Test func readsWeeklyCounters() async throws {
         try await withSnapshot(#"{"used_percentage": 37.5,"resets_at":2000}"#) { client in
-            let window = try await client.fetchWeekly()
+            let window = try await client.fetchLimit()
             #expect(window.utilization == 37.5)
             #expect(window.resetsAt.timeIntervalSince1970 == 2000)
         }
@@ -25,12 +25,12 @@ import Testing
         defer { try? FileManager.default.removeItem(at: file) }
         try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: file.path)
         let client = ClaudeUsageClient(snapshotURL: file, now: { Date(timeIntervalSince1970: 1000) })
-        #expect(try await client.fetchWeekly().updatedAt == written)
+        #expect(try await client.fetchLimit().updatedAt == written)
     }
 
     @Test func missingSnapshotPromptsSetup() async throws {
         try await withSnapshot { client in
-            await #expect(throws: UsageClientError.claudeSnapshotMissing) { try await client.fetchWeekly() }
+            await #expect(throws: UsageClientError.claudeSnapshotMissing) { try await client.fetchLimit() }
         }
     }
 
@@ -38,13 +38,13 @@ import Testing
                       #"{"used_percentage":20,"resets_at":-1}"#, "not JSON"])
     func invalidSnapshots(json: String) async throws {
         try await withSnapshot(json) { client in
-            await #expect(throws: UsageClientError.claudeSnapshotInvalid) { try await client.fetchWeekly() }
+            await #expect(throws: UsageClientError.claudeSnapshotInvalid) { try await client.fetchLimit() }
         }
     }
 
     @Test func expiredSnapshotDoesNotInventFreshUsage() async throws {
         try await withSnapshot(#"{"used_percentage":90,"resets_at":1000}"#) { client in
-            await #expect(throws: UsageClientError.claudeSnapshotExpired) { try await client.fetchWeekly() }
+            await #expect(throws: UsageClientError.claudeSnapshotExpired) { try await client.fetchLimit() }
         }
     }
 }

@@ -2,6 +2,16 @@ import Testing
 @testable import UsageCore
 
 @Suite struct BarLayoutTests {
+    @Test func cursorPillsToggleSeparatelyAndDoNotSyncToPhone() {
+        let existing = BarLayout(providers: [.claude, .codex])
+        let both = existing.toggling(.cursorModels).toggling(.cursorOtherModels)
+        #expect(both.providers == [.claude, .codex, .cursorModels, .cursorOtherModels])
+        #expect(both.toggling(.cursorModels).providers == [.claude, .codex, .cursorOtherModels])
+        #expect(both.toggling(.cursorOtherModels).providers == [.claude, .codex, .cursorModels])
+        #expect(both.providers.filter(\.supportsPhoneSync) == existing.providers)
+        #expect(ProviderID.cursorModels.badge == "CM")
+        #expect(ProviderID.cursorOtherModels.badge == "CO")
+    }
     @Test func providersCanBeToggledIndependently() {
         let none = BarLayout(providers: [])
         let claude = none.toggling(.claude)

@@ -28,4 +28,13 @@ final class PacePillTests: XCTestCase {
         XCTAssertNil(PacePill(usedPercent: .nan, resetsAt: reset, now: before))
         XCTAssertNil(PacePill(usedPercent: 41, resetsAt: reset, now: reset))
     }
+
+    func testPaceDescriptionUsesAnInclusiveFivePointBand() {
+        XCTAssertEqual(PacePill(used: 0.4499, elapsed: 0.50)?.status, .underPace)
+        XCTAssertEqual(PacePill(used: 0.45, elapsed: 0.50)?.status, .onPace)
+        XCTAssertEqual(PacePill(used: 0.50, elapsed: 0.50)?.status, .onPace)
+        XCTAssertEqual(PacePill(used: 0.55, elapsed: 0.50)?.status, .onPace)
+        XCTAssertEqual(PacePill(used: 0.5501, elapsed: 0.50)?.status, .overPace)
+        XCTAssertEqual(PacePill(used: 0.15, elapsed: 0.10)?.status, .onPace)
+    }
 }

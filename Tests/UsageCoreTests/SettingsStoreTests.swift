@@ -76,6 +76,7 @@ import Testing
         withFreshDefaults { defaults in
             let store = SettingsStore(defaults: defaults)
             for layout in [BarLayout(providers: [.claude, .codex]), BarLayout(providers: [.codex]),
+                           BarLayout(providers: [.cursorModels, .cursorOtherModels]),
                            BarLayout(providers: [])] {
                 store.saveLayout(layout)
                 #expect(store.loadLayout() == layout)

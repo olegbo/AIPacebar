@@ -7,14 +7,16 @@ public struct LimitWindow: Equatable, Sendable {
     /// Percent of the limit spent, 0...100.
     public let utilization: Double
     public let resetsAt: Date
+    public let startsAt: Date?
     /// When the source itself last refreshed these numbers, if it differs from the fetch time
     /// (a snapshot file can be re-read long after it was written).
     public let updatedAt: Date?
 
-    public init(utilization: Double, resetsAt: Date, updatedAt: Date? = nil) {
+    public init(utilization: Double, resetsAt: Date, updatedAt: Date? = nil, startsAt: Date? = nil) {
         self.utilization = utilization
         self.resetsAt = resetsAt
         self.updatedAt = updatedAt
+        self.startsAt = startsAt
     }
 
     /// Past this age the numbers are shown as outdated: the Claude snapshot stops changing

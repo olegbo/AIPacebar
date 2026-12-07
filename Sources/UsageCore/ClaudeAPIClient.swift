@@ -164,7 +164,7 @@ public struct ClaudeAPIClient: UsageProvider {
         self.now = now
     }
 
-    public func fetchWeekly() async throws -> LimitWindow {
+    public func fetchLimit() async throws -> LimitWindow {
         let token = try await credentials.load()
         if let expiresAt = token.expiresAt, expiresAt <= now() { throw UsageClientError.claudeAPIUnauthorized }
 
@@ -291,13 +291,13 @@ public struct ClaudeLiveClient: UsageProvider {
         self.snapshot = snapshot
     }
 
-    public func fetchWeekly() async throws -> LimitWindow {
+    public func fetchLimit() async throws -> LimitWindow {
         do {
-            return try await api.fetchWeekly()
+            return try await api.fetchLimit()
         } catch {
             if error is CancellationError { throw error }
             // The API error says what to fix; the snapshot's own error would only add noise.
-            guard let window = try? await snapshot.fetchWeekly() else { throw error }
+            guard let window = try? await snapshot.fetchLimit() else { throw error }
             throw FallbackWindow(window: window, cause: error)
         }
     }

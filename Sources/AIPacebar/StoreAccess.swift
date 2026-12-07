@@ -37,6 +37,7 @@ enum StoreAccess {
     /// A stale bookmark is retried on every refresh; one log entry per session is enough.
     private static let staleRefreshFailureLogged = OSAllocatedUnfairLock(initialState: false)
     private static let bookmarkKey = "claude.snapshotFolder.bookmark"
+    private static let cursorBookmarkKey = "cursor.sessionFolder.bookmark"
     private static let snapshotName = "claude-weekly.json"
 
     static var hasClaudeFolder: Bool {
@@ -181,6 +182,43 @@ enum StoreAccess {
         let home = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("AIPacebar/Codex", isDirectory: true)
         return CodexUsageClient(bundledHelper: helper, home: home)
+    }
+
+    @MainActor static func selectCursorFolder() throws -> Bool {
+        let language = AppLanguage.current
+        let panel = NSOpenPanel()
+        panel.title = language.text("Cursor Data Folder", "Папка данных Cursor")
+        panel.message = language.text("Choose the Cursor globalStorage folder. AIPacebar reads the Cursor sign-in from it to check your limits.",
+                                      "Выберите папку Cursor globalStorage. AIPacebar использует данные входа из этой папки для проверки лимитов.")
+        panel.prompt = language.text("Connect", "Подключить")
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if let home = getpwuid(getuid())?.pointee.pw_dir {
+            panel.directoryURL = CursorLocalSession.folder(inHome: URL(fileURLWithPath: String(cString: home), isDirectory: true))
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let folder = panel.url else { return false }
+        guard FileManager.default.fileExists(atPath: folder.appendingPathComponent(CursorLocalSession.databaseName).path) else {
+            throw UsageClientError.cursorFolderUnavailable
+        }
+        UserDefaults.standard.set(try makeBookmark(folder), forKey: cursorBookmarkKey)
+        return true
+    }
+
+    static func readCursorToken() throws -> String {
+        guard let bookmark = UserDefaults.standard.data(forKey: cursorBookmarkKey) else {
+            throw UsageClientError.cursorFolderUnavailable
+        }
+        var stale = false
+        guard let folder = try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope, .withoutUI],
+                                   relativeTo: nil, bookmarkDataIsStale: &stale),
+              folder.startAccessingSecurityScopedResource() else { throw UsageClientError.cursorFolderUnavailable }
+        defer { folder.stopAccessingSecurityScopedResource() }
+        if stale, let renewed = try? makeBookmark(folder) {
+            UserDefaults.standard.set(renewed, forKey: cursorBookmarkKey)
+        }
+        return try CursorLocalSession.readToken(in: folder)
     }
 
     private static func verifyBookmark(_ bookmark: Data) throws {

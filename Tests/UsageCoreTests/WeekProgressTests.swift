@@ -55,7 +55,8 @@ import Testing
     @Test func statusComparesUsageWithWorkPace() {
         let reset = date(30, 0).addingTimeInterval(7 * 86400)
         #expect(progress(utilization: 0.2, now: date(31, 19), resetsAt: reset).status == .underPace)
-        #expect(progress(utilization: 0.45, now: date(31, 19), resetsAt: reset).status == .slightlyOver)
+        #expect(progress(utilization: 0.45, now: date(31, 19), resetsAt: reset).status == .onPace)
+        #expect(progress(utilization: 0.46, now: date(31, 19), resetsAt: reset).status == .overPace)
         #expect(progress(utilization: 0.8, now: date(31, 19), resetsAt: reset).status == .overPace)
     }
 

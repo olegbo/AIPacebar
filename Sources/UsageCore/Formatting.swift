@@ -51,35 +51,40 @@ public enum Formatting {
         days(seconds / 3600) + language.text("h", "ч")
     }
 
-    public static func tooltip(_ p: WeekProgress, calendar: Calendar, language: AppLanguage = .current) -> String {
+    public static func paceVerdict(_ status: PacePill.Status, language: AppLanguage = .current) -> String {
+        switch status {
+        case .underPace: return language.text("Usage is below your work pace", "Расход ниже рабочего темпа")
+        case .onPace: return language.text("Usage is on pace with your work schedule", "Расход идёт вровень с рабочим временем")
+        case .overPace: return language.text("Usage is ahead of your work pace", "Расход опережает рабочее время")
+        }
+    }
+
+    public static func tooltip(_ p: WeekProgress, calendar: Calendar, language: AppLanguage = .current,
+                               billingCycle: Bool = false) -> String {
         let resetFormatter = DateFormatter()
         resetFormatter.locale = language.locale
         resetFormatter.calendar = calendar
         resetFormatter.timeZone = calendar.timeZone
         resetFormatter.dateFormat = "EE d MMM, HH:mm"
 
-        let verdict: String
-        switch p.status {
-        case .underPace: verdict = language.text("On pace for your work schedule", "Идёте в рамках рабочего темпа")
-        case .slightlyOver: verdict = language.text("Slightly ahead of your work pace", "Чуть быстрее рабочего темпа")
-        case .overPace: verdict = language.text("Usage is well ahead of your work pace", "Расход заметно опережает рабочее время")
-        }
-
-        let used = "\(percent(p.utilization)) (\(barTitle(usedDays: p.usedDays)))"
+        let used = billingCycle ? percent(p.utilization) : "\(percent(p.utilization)) (\(barTitle(usedDays: p.usedDays)))"
         let elapsed = barTitle(usedDays: p.elapsedDays)
         let worked = hours(p.workedSeconds, language: language)
         let total = hours(p.totalWorkSeconds, language: language)
         let workTime = p.scheduledWorkFraction.map { fraction in
-            let pace = "(\(percent(fraction)), \(barTitle(usedDays: fraction * WeekProgress.daysInWindow)))"
+            let pace = billingCycle ? "(\(percent(fraction)))"
+                : "(\(percent(fraction)), \(barTitle(usedDays: fraction * WeekProgress.daysInWindow)))"
             return language.text("Work time: \(worked) of \(total) \(pace)", "Рабочего времени: \(worked) из \(total) \(pace)")
         } ?? language.text("No work hours scheduled in this window", "В этом окне нет рабочих часов по графику")
         let reset = resetFormatter.string(from: p.resetsAt)
         let untilReset = duration(p.timeUntilReset, language: language)
         let lines = [
             language.text("Limit used: \(used)", "Лимит: \(used)"),
-            language.text("Week elapsed: \(elapsed)", "Прошло недели: \(elapsed)"),
+            billingCycle ? language.text("Billing period elapsed: \(percent(p.elapsedFraction))",
+                                         "Прошло расчётного периода: \(percent(p.elapsedFraction))")
+                         : language.text("Week elapsed: \(elapsed)", "Прошло недели: \(elapsed)"),
             workTime,
-        ] + (p.scheduledWorkFraction == nil ? [] : [verdict]) + [
+        ] + (p.scheduledWorkFraction == nil ? [] : [paceVerdict(p.status, language: language)]) + [
             language.text("Resets: \(reset) (in \(untilReset))", "Сброс: \(reset) (через \(untilReset))"),
         ]
         return lines.joined(separator: "\n")

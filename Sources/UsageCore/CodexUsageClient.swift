@@ -21,7 +21,7 @@ public struct CodexUsageClient: UsageProvider {
         self.timeout = timeout
     }
 
-    public func fetchWeekly() async throws -> LimitWindow {
+    public func fetchLimit() async throws -> LimitWindow {
         try await withSession(timeout: timeout) { session in
             let result = try await session.request(id: 2, method: "account/rateLimits/read",
                                                    params: ["excludeResetCreditDetails": true])

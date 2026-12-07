@@ -21,7 +21,7 @@ func logFailure(_ context: String, _ error: Error) {
     }
 }
 
-/// One provider's weekly limit: fetching, error state and the texts shown for it.
+/// One provider's limit: fetching, error state and the texts shown for it.
 @MainActor
 final class ProviderState {
     let client: UsageProvider
@@ -29,7 +29,7 @@ final class ProviderState {
     /// Called after every fetch so the pills showing this provider can redraw.
     var onChange: (() -> Void)?
 
-    private var weekly: LimitWindow?
+    private var window: LimitWindow?
     private var lastError: String?
     /// Why the live source failed while fallback numbers are shown: a note, not an error.
     private var fallbackNote: String?
@@ -41,12 +41,12 @@ final class ProviderState {
 
     var provider: ProviderID { client.provider }
     /// The last fetch succeeded.
-    var hasFreshData: Bool { weekly != nil && lastError == nil }
+    var hasFreshData: Bool { window != nil && lastError == nil }
 
     var phoneReading: PhoneSyncReading? {
-        guard hasFreshData, let weekly, !weekly.isExpired(at: Date()),
-              let observedAt = weekly.updatedAt ?? (provider == .codex ? lastFetch : nil) else { return nil }
-        return .init(provider: provider, usedPercent: weekly.utilization, resetAt: weekly.resetsAt, observedAt: observedAt)
+        guard provider.supportsPhoneSync, hasFreshData, let window, !window.isExpired(at: Date()),
+              let observedAt = window.updatedAt ?? (provider == .codex ? lastFetch : nil) else { return nil }
+        return .init(provider: provider, usedPercent: window.utilization, resetAt: window.resetsAt, observedAt: observedAt)
     }
 
     init(client: UsageProvider) {
@@ -73,14 +73,14 @@ final class ProviderState {
         inFlight = Task {
             defer { if fetchID == id { inFlight = nil } }
             do {
-                let window = try await client.fetchWeekly()
+                let fetched = try await client.fetchLimit()
                 // Replaced while it ran: the newer fetch reports instead.
                 guard fetchID == id else { return }
-                weekly = window
+                window = fetched
                 lastError = nil
                 fallbackNote = nil
                 lastFetch = Date()
-                log.info("\(self.provider.rawValue, privacy: .public): \(window.utilization, privacy: .public)% used")
+                log.info("\(self.provider.rawValue, privacy: .public): \(fetched.utilization, privacy: .public)% used")
             } catch {
                 // A cancelled fetch belongs to a state that is being replaced: not a failure.
                 if error is CancellationError || Task.isCancelled || fetchID != id { return }
@@ -93,13 +93,21 @@ final class ProviderState {
                     // age speaks through the stale warning; the cause stays visible as a note so
                     // the user knows why the live limit is missing.
                     // One failed request must not swap newer numbers for an older snapshot.
-                    if fallback.window.mayReplace(weekly, at: Date()) { weekly = fallback.window }
+                    if fallback.window.mayReplace(window, at: Date()) { window = fallback.window }
                     lastError = nil
                     fallbackNote = message
                     lastFetch = Date()
                 } else {
                     lastError = message
                     fallbackNote = nil
+                    if let error = cause as? UsageClientError {
+                        switch error {
+                        case .cursorSignInRequired, .cursorFolderUnavailable, .cursorLimitUnavailable:
+                            window = nil
+                            lastFetch = nil
+                        default: break
+                        }
+                    }
                 }
                 logFailure("\(self.provider.rawValue) fetch failed", cause)
             }
@@ -107,32 +115,39 @@ final class ProviderState {
         }
     }
 
-    /// Fetches the new week right after a reset, but at most once per `minInterval`
+    /// Fetches the new window right after a reset, but at most once per `minInterval`
     /// so a failing source isn't hammered.
     func refreshIfExpired(minInterval: TimeInterval) {
-        guard let weekly, weekly.isExpired(at: Date()),
+        guard let window, window.isExpired(at: Date()),
               Date().timeIntervalSince(lastAttempt ?? .distantPast) >= minInterval else { return }
         refresh()
     }
 
     func row(schedule: WorkSchedule) -> StatusImage.Row {
         let pace = progress(schedule: schedule)?.workPacePill
-        return .init(brand: provider == .claude ? .claude : .codex, pace: pace,
-                     stale: pace != nil && (staleSince != nil || lastError != nil))
+        return .init(brand: provider.brand, pace: pace,
+                     stale: pace != nil && (staleSince != nil || lastError != nil),
+                     usesPercentages: provider.isCursor)
     }
 
     /// When the shown numbers were last updated, if that was too long ago to trust them.
     private var staleSince: Date? {
-        guard let weekly, weekly.isStale(at: Date()) else { return nil }
-        return weekly.updatedAt
+        guard let window, window.isStale(at: Date()) else { return nil }
+        return window.updatedAt
+    }
+
+    private var staleWarning: String? {
+        guard let staleSince else { return nil }
+        if provider.isCursor { return language.text("⚠︎ Data is out of date.", "⚠︎ Данные устарели.") }
+        return "⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)
     }
 
     func tooltip(schedule: WorkSchedule) -> String {
         let name = provider.displayName
         var lines = [name]
         if let progress = progress(schedule: schedule) {
-            lines.append(Formatting.tooltip(progress, calendar: .current))
-            if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
+            lines.append(Formatting.tooltip(progress, calendar: .current, billingCycle: provider.isCursor))
+            if let warning = staleWarning { lines.append(warning) }
             lines.append(contentsOf: problemLines)
         } else {
             lines.append(unavailableLine)
@@ -146,20 +161,29 @@ final class ProviderState {
     private func updatedLine() -> String? {
         // Claude without a file date gets no line: the time of the app's own re-read would say
         // "just now" about a snapshot that may be days old.
-        guard let updated = weekly?.updatedAt ?? (provider == .claude ? nil : lastFetch) else { return nil }
+        guard let updated = window?.updatedAt ?? (provider == .claude ? nil : lastFetch) else { return nil }
         return Formatting.updatedAgo(Date().timeIntervalSince(updated), language: language)
     }
 
     func accessibilityText(schedule: WorkSchedule) -> String {
         let name = provider.displayName
-        let label = language.text("\(name) weekly limit", "Недельный лимит \(name)")
+        let label = provider.isCursor ? name : language.text("\(name) weekly limit", "Недельный лимит \(name)")
         let row = row(schedule: schedule)
         guard let pace = row.pace else { return "\(label): \(unavailableLine)" }
+        let verdict = Formatting.paceVerdict(pace.status, language: language)
+        let staleNote = row.stale ? language.text(". Out of date", ". Данные устарели") : ""
+        if provider.isCursor {
+            let used = Formatting.percent(pace.used)
+            let elapsed = Formatting.percent(pace.elapsed)
+            let status = language.text("\(used) of the limit used, \(elapsed) of work time elapsed",
+                                       "Израсходовано \(used) лимита, прошло \(elapsed) рабочего времени")
+            return "\(label): \(status). \(verdict)" + staleNote
+        }
         let used = pace.usedUnits
         let elapsed = pace.elapsedUnits
         let status = language.text("\(used) out of 7 quota units used, \(elapsed) out of 7 work-time units elapsed",
                                    "Израсходовано \(used) из 7 долей лимита, прошло \(elapsed) из 7 долей рабочего времени")
-        return "\(label): \(status)" + (row.stale ? language.text(". Out of date", ". Данные устарели") : "")
+        return "\(label): \(status). \(verdict)" + staleNote
     }
 
     /// Lines for the menu.
@@ -167,8 +191,8 @@ final class ProviderState {
     func detailLines(schedule: WorkSchedule) -> [String] {
         var lines: [String]
         if let progress = progress(schedule: schedule) {
-            lines = Formatting.tooltip(progress, calendar: .current).components(separatedBy: "\n")
-            if let staleSince { lines.append("⚠︎ " + Formatting.staleWarning(updatedAt: staleSince, calendar: .current)) }
+            lines = Formatting.tooltip(progress, calendar: .current, billingCycle: provider.isCursor).components(separatedBy: "\n")
+            if let warning = staleWarning { lines.append(warning) }
             lines.append(contentsOf: problemLines)
         } else {
             lines = [unavailableLine]
@@ -180,8 +204,8 @@ final class ProviderState {
     private var loading: String { language.text("Loading…", "Загрузка…") }
 
     private var unavailableLine: String {
-        if weekly?.isExpired(at: Date()) == true {
-            return language.text("Waiting for a new weekly reading", "Ждём замер после недельного сброса")
+        if window?.isExpired(at: Date()) == true {
+            return language.text("Waiting for a reading after reset", "Ждём замер после сброса")
         }
         return lastError ?? fallbackLine ?? loading
     }
@@ -197,10 +221,10 @@ final class ProviderState {
     }
 
     private func progress(schedule: WorkSchedule) -> WeekProgress? {
-        guard let weekly else { return nil }
+        guard let window else { return nil }
         let now = Date()
-        guard !weekly.isExpired(at: now) else { return nil }
-        return WeekProgress(utilization: weekly.utilization / 100, resetsAt: weekly.resetsAt,
-                            now: now, schedule: schedule, calendar: .current)
+        guard !window.isExpired(at: now) else { return nil }
+        return WeekProgress(utilization: window.utilization / 100, resetsAt: window.resetsAt,
+                            now: now, schedule: schedule, calendar: .current, startsAt: window.startsAt)
     }
 }

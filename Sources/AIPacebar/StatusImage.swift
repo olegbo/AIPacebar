@@ -9,18 +9,24 @@ enum StatusImage {
         let brand: PacePillView.Brand
         let pace: PacePill?
         let stale: Bool
+        var usesPercentages = false
     }
 
     static func render(_ rows: [Row], scale: CGFloat) -> NSImage? {
         guard !rows.isEmpty else { return nil }
-        // Two full-height pills would be clipped by the menu bar.
+        // Keep at most two pills per column so macOS does not clip the image.
         let height: CGFloat = rows.count == 1 ? 18 : 10
-        let face = VStack(spacing: 1) {
-            ForEach(rows.indices, id: \.self) { index in
-                let row = rows[index]
-                PacePillView(brand: row.brand, pace: row.pace, height: height,
-                             stale: row.stale, highContrastBands: true)
-                    .frame(width: 99)
+        let columns = stride(from: 0, to: rows.count, by: 2).map { $0..<min($0 + 2, rows.count) }
+        let face = HStack(alignment: .top, spacing: 2) {
+            ForEach(columns, id: \.lowerBound) { column in
+                VStack(spacing: 1) {
+                    ForEach(column, id: \.self) { index in
+                        let row = rows[index]
+                        PacePillView(brand: row.brand, pace: row.pace, height: height, stale: row.stale,
+                                     highContrastBands: true, usesPercentages: row.usesPercentages, colorByPace: true)
+                            .frame(width: 99)
+                    }
+                }
             }
         }
         let renderer = ImageRenderer(content: face)

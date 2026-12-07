@@ -27,7 +27,7 @@ import Testing
     @Test func readsWeeklyWindow() async throws {
         let exe = try fakeCodex(respondingTo2: #"{"id":2,"result":\#(Self.rateLimits)}"#)
         defer { try? FileManager.default.removeItem(at: exe) }
-        let window = try await CodexUsageClient(locate: { exe }, timeout: 10).fetchWeekly()
+        let window = try await CodexUsageClient(locate: { exe }, timeout: 10).fetchLimit()
         #expect(window.utilization == 12)
     }
 
@@ -35,7 +35,7 @@ import Testing
         let exe = try fakeCodex(respondingTo2: #"{"id":2,"error":{"code":-32600,"message":"not logged in"}}"#)
         defer { try? FileManager.default.removeItem(at: exe) }
         await #expect(throws: UsageClientError.codex("not logged in")) {
-            try await CodexUsageClient(locate: { exe }, timeout: 10).fetchWeekly()
+            try await CodexUsageClient(locate: { exe }, timeout: 10).fetchLimit()
         }
     }
 
@@ -44,7 +44,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: exe) }
         let started = Date()
         await #expect(throws: UsageClientError.timeout) {
-            try await CodexUsageClient(locate: { exe }, timeout: 1).fetchWeekly()
+            try await CodexUsageClient(locate: { exe }, timeout: 1).fetchLimit()
         }
         // The script's `sleep 30` outlives the script and keeps the output pipe open;
         // the timeout must not wait for it.
@@ -55,7 +55,7 @@ import Testing
         let exe = try fakeCodex(respondingTo2: #"{"id":2,"result":null}"#)
         defer { try? FileManager.default.removeItem(at: exe) }
         await #expect(throws: UsageClientError.noWeeklyLimit) {
-            try await CodexUsageClient(locate: { exe }, timeout: 10).fetchWeekly()
+            try await CodexUsageClient(locate: { exe }, timeout: 10).fetchLimit()
         }
     }
 
@@ -65,21 +65,21 @@ import Testing
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exe.path)
         defer { try? FileManager.default.removeItem(at: exe) }
         await #expect(throws: (any Error).self) {
-            try await CodexUsageClient(locate: { exe }, timeout: 5).fetchWeekly()
+            try await CodexUsageClient(locate: { exe }, timeout: 5).fetchLimit()
         }
     }
 
     @Test func missingBinary() async {
         await #expect(throws: UsageClientError.codexNotInstalled) {
-            try await CodexUsageClient(locate: { nil }).fetchWeekly()
+            try await CodexUsageClient(locate: { nil }).fetchLimit()
         }
     }
 
     @Test func providerIdentity() {
         #expect(CodexUsageClient(locate: { nil }).provider == .codex)
         #expect(ClaudeUsageClient().provider == .claude)
-        #expect(ProviderID.allCases.map(\.displayName) == ["Claude", "Codex"])
-        #expect(ProviderID.allCases.map(\.badge) == ["CL", "CX"])
+        #expect(ProviderID.codex.displayName == "Codex")
+        #expect(ProviderID.codex.badge == "CX")
     }
 
     private func withEmbeddedHelper(
@@ -120,7 +120,7 @@ import Testing
                 #expect(prompt.userCode == "TEST-CODE")
                 #expect(prompt.verificationUrl.host == "auth.openai.com")
             }
-            let weekly = try await client.fetchWeekly()
+            let weekly = try await client.fetchLimit()
             #expect(weekly.utilization == 12)
             try await client.signOut()
         }

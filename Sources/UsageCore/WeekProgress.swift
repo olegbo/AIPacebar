@@ -1,17 +1,11 @@
 import Foundation
 
-/// Weekly limit usage compared with how much of the week's working time has passed.
+/// Quota usage and the share of scheduled work time elapsed in the same window.
 public struct WeekProgress: Equatable, Sendable {
     public static let daysInWindow = 7.0
     private static let windowLength: TimeInterval = 7 * 86400
-    /// Usage may run this many "days" ahead of the work pace before it is considered a problem.
-    private static let toleranceDays = 0.7
 
-    public enum Status: Equatable, Sendable {
-        case underPace, slightlyOver, overPace
-    }
-
-    /// Fraction of the weekly limit spent, 0...1.
+    /// Fraction of the limit spent, 0...1.
     public let utilization: Double
     public let windowStart: Date
     public let resetsAt: Date
@@ -19,10 +13,11 @@ public struct WeekProgress: Equatable, Sendable {
     public let workedSeconds: TimeInterval
     public let totalWorkSeconds: TimeInterval
 
-    public init(utilization: Double, resetsAt: Date, now: Date, schedule: WorkSchedule, calendar: Calendar) {
+    public init(utilization: Double, resetsAt: Date, now: Date, schedule: WorkSchedule, calendar: Calendar,
+                startsAt: Date? = nil) {
         self.utilization = max(0, min(utilization, 1))
         self.resetsAt = resetsAt
-        self.windowStart = resetsAt.addingTimeInterval(-Self.windowLength)
+        self.windowStart = startsAt.flatMap { $0 < resetsAt ? $0 : nil } ?? resetsAt.addingTimeInterval(-Self.windowLength)
         self.now = now
 
         let clampedNow = min(max(now, windowStart), resetsAt)
@@ -33,7 +28,7 @@ public struct WeekProgress: Equatable, Sendable {
     public var usedDays: Double { utilization * Self.daysInWindow }
 
     public var elapsedFraction: Double {
-        let elapsed = now.timeIntervalSince(windowStart) / Self.windowLength
+        let elapsed = now.timeIntervalSince(windowStart) / resetsAt.timeIntervalSince(windowStart)
         return max(0, min(elapsed, 1))
     }
 
@@ -60,9 +55,5 @@ public struct WeekProgress: Equatable, Sendable {
 
     public var timeUntilReset: TimeInterval { max(0, resetsAt.timeIntervalSince(now)) }
 
-    public var status: Status {
-        let delta = usedDays - paceDays
-        if delta <= 0 { return .underPace }
-        return delta <= Self.toleranceDays ? .slightlyOver : .overPace
-    }
+    public var status: PacePill.Status { PacePill.status(used: utilization, elapsed: workFraction) }
 }

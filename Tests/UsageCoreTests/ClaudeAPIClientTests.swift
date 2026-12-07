@@ -28,7 +28,7 @@ struct StubCredentials: CredentialsSource {
 struct StubProvider: UsageProvider {
     let provider = ProviderID.claude
     var result: Result<LimitWindow, Error>
-    func fetchWeekly() async throws -> LimitWindow { try result.get() }
+    func fetchLimit() async throws -> LimitWindow { try result.get() }
 }
 
 @Suite(.serialized) struct ClaudeAPIClientTests {
@@ -56,7 +56,7 @@ struct StubProvider: UsageProvider {
     }
 
     @Test func readsLiveWeeklyLimitAndMarksItFresh() async throws {
-        let window = try await makeClient().fetchWeekly()
+        let window = try await makeClient().fetchLimit()
         #expect(window.utilization == 86.6)
         #expect(window.updatedAt == now)
         let request = try #require(MockURLProtocol.requests.first)
@@ -66,27 +66,27 @@ struct StubProvider: UsageProvider {
     }
 
     @Test func rejectedTokenAsksToRunClaude() async {
-        await #expect(throws: UsageClientError.claudeAPIUnauthorized) { try await makeClient(status: 401).fetchWeekly() }
+        await #expect(throws: UsageClientError.claudeAPIUnauthorized) { try await makeClient(status: 401).fetchLimit() }
     }
 
     @Test func expiredTokenIsNotSent() async {
         let client = makeClient(token: OAuthCredentials(accessToken: "tok", expiresAt: now.addingTimeInterval(-1)))
-        await #expect(throws: UsageClientError.claudeAPIUnauthorized) { try await client.fetchWeekly() }
+        await #expect(throws: UsageClientError.claudeAPIUnauthorized) { try await client.fetchLimit() }
         #expect(MockURLProtocol.requests.isEmpty)
     }
 
     @Test func serverErrorKeepsItsCode() async {
-        await #expect(throws: UsageClientError.claudeAPI(503)) { try await makeClient(status: 503).fetchWeekly() }
+        await #expect(throws: UsageClientError.claudeAPI(503)) { try await makeClient(status: 503).fetchLimit() }
     }
 
     @Test func responseWithoutWeeklyWindow() async {
         await #expect(throws: UsageClientError.noWeeklyLimit) {
-            try await makeClient(body: #"{"seven_day":null}"#).fetchWeekly()
+            try await makeClient(body: #"{"seven_day":null}"#).fetchLimit()
         }
     }
 
     @Test func missingToken() async {
-        await #expect(throws: UsageClientError.claudeAPITokenMissing) { try await makeClient(token: nil).fetchWeekly() }
+        await #expect(throws: UsageClientError.claudeAPITokenMissing) { try await makeClient(token: nil).fetchLimit() }
     }
 
     @Test func accountWideLimitWinsOverTheOldField() throws {
@@ -123,7 +123,7 @@ struct StubProvider: UsageProvider {
 
     @Test func usedWeekWithoutResetIsNotGuessed() async {
         await #expect(throws: UsageClientError.noWeeklyLimit) {
-            try await makeClient(body: #"{"seven_day":{"utilization":12.0,"resets_at":null}}"#).fetchWeekly()
+            try await makeClient(body: #"{"seven_day":{"utilization":12.0,"resets_at":null}}"#).fetchLimit()
         }
     }
 
@@ -221,14 +221,14 @@ struct StubProvider: UsageProvider {
 
     @Test func prefersTheLiveLimit() async throws {
         let client = ClaudeLiveClient(api: StubProvider(result: .success(live)), snapshot: StubProvider(result: .success(snapshot)))
-        #expect(try await client.fetchWeekly() == live)
+        #expect(try await client.fetchLimit() == live)
     }
 
     @Test func offersTheSnapshotWithTheAPIErrorWhenTheAPIFails() async throws {
         let client = ClaudeLiveClient(api: StubProvider(result: .failure(UsageClientError.claudeAPI(500))),
                                       snapshot: StubProvider(result: .success(snapshot)))
         do {
-            _ = try await client.fetchWeekly()
+            _ = try await client.fetchLimit()
             Issue.record("expected a fallback")
         } catch let fallback as FallbackWindow {
             #expect(fallback.window == snapshot)
@@ -265,7 +265,7 @@ struct StubProvider: UsageProvider {
     @Test func reportsTheAPIErrorWhenBothFail() async {
         let client = ClaudeLiveClient(api: StubProvider(result: .failure(UsageClientError.claudeAPIUnauthorized)),
                                       snapshot: StubProvider(result: .failure(UsageClientError.claudeSnapshotMissing)))
-        await #expect(throws: UsageClientError.claudeAPIUnauthorized) { try await client.fetchWeekly() }
+        await #expect(throws: UsageClientError.claudeAPIUnauthorized) { try await client.fetchLimit() }
     }
 }
 

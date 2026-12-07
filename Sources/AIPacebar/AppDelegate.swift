@@ -9,6 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private let language = AppLanguage.current
     private let store = SettingsStore()
+    private let cursorSource = CursorUsageSource {
+        #if AIPACEBAR_APP_STORE
+        try StoreAccess.readCursorToken()
+        #else
+        try CursorLocalSession.readToken(in: CursorLocalSession.folder(inHome: FileManager.default.homeDirectoryForCurrentUser))
+        #endif
+    }
     private lazy var schedule = store.loadSchedule()
     /// Only providers visible in the bar are polled.
     private var states: [ProviderID: ProviderState] = [:]
@@ -168,12 +175,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch provider {
         case .claude: return ClaudeUsageClient(readSnapshot: { try StoreAccess.readClaudeSnapshot() })
         case .codex: return StoreAccess.codexClient
+        case .cursorModels, .cursorOtherModels: return CursorUsageClient(provider: provider, source: cursorSource)
         }
         #else
         switch provider {
         // Outside the sandbox the live limit is readable, so the snapshot is only a fallback.
         case .claude: return ClaudeLiveClient()
         case .codex: return CodexUsageClient()
+        case .cursorModels, .cursorOtherModels: return CursorUsageClient(provider: provider, source: cursorSource)
         }
         #endif
     }
@@ -243,7 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if AIPACEBAR_APP_STORE
         guard liveLayout == nil else { return }
         #endif
-        phoneSync.publishDisplay(.init(providers: layout.providers.map(\.rawValue),
+        phoneSync.publishDisplay(.init(providers: layout.providers.filter(\.supportsPhoneSync).map(\.rawValue),
                                        schedule: schedule, timeZone: Calendar.current.timeZone))
     }
 
@@ -258,7 +267,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard enabled else { return [] }
         var added: [ProviderState] = []
-        for provider in ProviderID.allCases where states[provider] == nil && phoneOnlyStates[provider] == nil {
+        for provider in ProviderID.allCases
+            where provider.supportsPhoneSync && states[provider] == nil && phoneOnlyStates[provider] == nil {
             let state = ProviderState(client: client(for: provider))
             state.onChange = { [weak self, weak state] in
                 guard let self, let state, self.phoneOnlyStates[provider] === state,
@@ -349,6 +359,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #if AIPACEBAR_APP_STORE
         let hasClaudeFolder = StoreAccess.hasClaudeFolder
         if liveLayout == nil {
+            menu.addItem(item(language.text("Connect Cursor folder…", "Подключить папку Cursor…"),
+                              #selector(selectCursorFolder)))
             // Changing the folder stays available: it is how lost folder access gets fixed.
             menu.addItem(hasClaudeFolder
                 ? item(language.text("Change Claude Folder…", "Сменить папку Claude…"), #selector(selectClaudeFolder))
@@ -562,6 +574,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc private func selectCursorFolder() {
+        do {
+            guard try StoreAccess.selectCursorFolder() else { return }
+            for provider in layout.providers where provider.isCursor {
+                states.removeValue(forKey: provider)?.cancel()
+            }
+            apply(layout)
+        } catch {
+            presentStoreError(error, title: language.text("Could not connect the Cursor folder", "Не удалось подключить папку Cursor"),
+                              hint: language.text("Choose Cursor’s globalStorage folder that contains state.vscdb.",
+                                                  "Выберите папку Cursor globalStorage с файлом state.vscdb."))
+        }
+    }
+
     @objc private func signInToCodex() {
         guard codexAuthTask == nil else { return }
         codexAuthTask = Task { @MainActor [weak self] in
@@ -701,8 +727,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 #if AIPACEBAR_APP_STORE
 private struct DemoUsageProvider: UsageProvider {
     let provider: ProviderID
-    func fetchWeekly() async throws -> LimitWindow {
-        LimitWindow(utilization: provider == .claude ? 67 : 31, resetsAt: Date().addingTimeInterval(3 * 24 * 60 * 60))
+    func fetchLimit() async throws -> LimitWindow {
+        let now = Date()
+        if provider.isCursor, let month = Calendar.current.dateInterval(of: .month, for: now) {
+            return LimitWindow(utilization: provider == .cursorModels ? 42 : 19,
+                               resetsAt: month.end, startsAt: month.start)
+        }
+        return LimitWindow(utilization: provider == .claude ? 67 : 31, resetsAt: now.addingTimeInterval(3 * 24 * 60 * 60))
     }
 }
 #endif

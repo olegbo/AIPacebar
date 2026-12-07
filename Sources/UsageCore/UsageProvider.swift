@@ -3,27 +3,37 @@ import Foundation
 public enum ProviderID: String, CaseIterable, Sendable {
     case claude
     case codex
+    case cursorModels
+    case cursorOtherModels
 
     public var displayName: String {
         switch self {
         case .claude: return "Claude"
         case .codex: return "Codex"
+        case .cursorModels: return "Cursor Models"
+        case .cursorOtherModels: return "Cursor Other Models"
         }
     }
 
     /// Short label drawn on the left of the menu bar pill.
-    public var badge: String {
+    public var brand: PacePillView.Brand {
         switch self {
-        case .claude: return "CL"
-        case .codex: return "CX"
+        case .claude: return .claude
+        case .codex: return .codex
+        case .cursorModels: return .cursorModels
+        case .cursorOtherModels: return .cursorOtherModels
         }
     }
+
+    public var badge: String { brand.label }
+    public var isCursor: Bool { self == .cursorModels || self == .cursorOtherModels }
+    public var supportsPhoneSync: Bool { !isCursor }
 }
 
-/// A source of the weekly subscription limit.
+/// A source of a subscription limit.
 public protocol UsageProvider: Sendable {
     var provider: ProviderID { get }
-    func fetchWeekly() async throws -> LimitWindow
+    func fetchLimit() async throws -> LimitWindow
 }
 
 public enum UsageClientError: LocalizedError, Equatable {
@@ -43,6 +53,10 @@ public enum UsageClientError: LocalizedError, Equatable {
     case codexNoResponse
     case codexNoLoginResponse
     case codex(String)
+    case cursorSignInRequired
+    case cursorFolderUnavailable
+    case cursorLimitUnavailable
+    case cursorHTTP(Int)
     case timeout
 
     public var errorDescription: String? {
@@ -90,6 +104,15 @@ public enum UsageClientError: LocalizedError, Equatable {
         case .codexNoLoginResponse:
             return language.text("Codex closed without confirming sign-in.", "Codex завершился без подтверждения входа.")
         case .codex(let message): return "Codex: \(message)"
+        case .cursorSignInRequired:
+            return language.text("Sign in to Cursor on this Mac, then refresh.", "Войдите в Cursor на этом Mac и нажмите «Обновить».")
+        case .cursorFolderUnavailable:
+            return language.text("Connect the Cursor data folder from the menu.", "Подключите папку данных Cursor через меню.")
+        case .cursorLimitUnavailable:
+            return language.text("Cursor does not report this limit for the signed-in account.",
+                                 "Cursor не передаёт этот лимит для текущего аккаунта.")
+        case .cursorHTTP(let code):
+            return language.text("Cursor returned HTTP \(code).", "Cursor ответил HTTP \(code).")
         case .timeout:
             return language.text("The provider did not respond in time.", "Провайдер не ответил вовремя.")
         }
