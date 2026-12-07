@@ -1,12 +1,16 @@
 import SwiftUI
-#if AIPACEBAR_PROVIDER_ART && os(macOS)
-import AppKit
-#endif
 
 /// Shared glass-inspired face for the mobile app, WidgetKit and macOS status images.
 public struct PacePillView: View {
     public enum Brand: Sendable {
         case claude, codex
+
+        var label: String {
+            switch self {
+            case .claude: return "CL"
+            case .codex: return "CX"
+            }
+        }
 
         fileprivate var colors: [Color] {
             switch self {
@@ -41,7 +45,10 @@ public struct PacePillView: View {
 
     public var body: some View {
         HStack(spacing: height * 0.14) {
-            mark.frame(width: height * 0.72, height: height * 0.72)
+            Text(verbatim: brand.label)
+                .font(.system(size: min(16, max(7, height * 0.44)), weight: .bold, design: .monospaced))
+                .fixedSize()
+                .accessibilityHidden(true)
             if let badge {
                 badge.font(.system(size: max(8, height * 0.31), weight: .semibold))
                     .lineLimit(1)
@@ -100,8 +107,8 @@ public struct PacePillView: View {
     }
 
     private func contrastBars(_ pace: PacePill, width: CGFloat, half: CGFloat) -> some View {
-        // Give both halves the same axis outside the badge, so even a short fill is visible.
-        let start = half * 1.9
+        // Leave room for the label and the leading tick, even in a 10-point menu bar row.
+        let start = max(12.5, half * 1.9)
         // The end stays clear of the capsule's curve, so a mark at 100% is drawn whole.
         let trackWidth = max(0, width - start - half * 0.9)
         return ZStack(alignment: .topLeading) {
@@ -163,74 +170,4 @@ public struct PacePillView: View {
             }
             .opacity(fillWidth > 0 ? 1 : 0)
     }
-
-    @ViewBuilder
-    private var mark: some View {
-        #if AIPACEBAR_PROVIDER_ART && os(macOS)
-        providerMark
-        #else
-        ZStack {
-            Circle().fill(monochrome ? .white.opacity(0.2) : Color(red: 0.12, green: 0.14, blue: 0.23))
-            Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.5)
-            Image(systemName: brand == .claude ? "bubble.left" : "terminal")
-                .font(.system(size: height * 0.43, weight: .semibold))
-                .foregroundStyle(monochrome ? .white : brand.colors[0])
-                .accessibilityHidden(true)
-        }
-        #endif
-    }
-
-    #if AIPACEBAR_PROVIDER_ART && os(macOS)
-    @ViewBuilder
-    private var providerMark: some View {
-        switch brand {
-        case .codex:
-            // The original Codex badge bundled by the official ChatGPT desktop app.
-            ZStack {
-                if let icon = Self.codexIcon {
-                    icon.resizable().scaledToFit()
-                        .saturation(monochrome ? 0 : 1)
-                        .scaleEffect(1.14)
-                } else {
-                    Image(systemName: "terminal.fill")
-                        .resizable().scaledToFit().padding(height * 0.12)
-                }
-            }
-            .clipped()
-        case .claude:
-            ZStack {
-                Circle().fill(monochrome ? .white.opacity(0.2) : Color(red: 0.12, green: 0.14, blue: 0.23))
-                Circle().strokeBorder(.white.opacity(0.35), lineWidth: 0.5)
-                ClaudeMark()
-                    .stroke(monochrome ? .white : brand.colors[0],
-                            style: StrokeStyle(lineWidth: max(0.8, height * 0.06), lineCap: .round, lineJoin: .round))
-                    .padding(height * 0.13)
-            }
-        }
-    }
-
-    private static let codexIcon: Image? = {
-        guard let url = Bundle.main.url(forResource: "CodexProvider", withExtension: "png") else { return nil }
-        return NSImage(contentsOf: url).map(Image.init(nsImage:))
-    }()
-    #endif
 }
-
-#if AIPACEBAR_PROVIDER_ART && os(macOS)
-private struct ClaudeMark: Shape {
-    func path(in rect: CGRect) -> Path {
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x * rect.width / 24, y: rect.minY + y * rect.height / 24)
-        }
-        var path = Path()
-        let rays: [(CGFloat, CGFloat)] = [(8.6, 1.9), (14, 1.5), (19.2, 4), (22.5, 8.7), (22.3, 13.7),
-                                           (20, 19.2), (15.1, 22.5), (9.9, 22), (4.5, 20), (1.6, 15.6),
-                                           (1.5, 10), (3.6, 5)]
-        for (x, y) in rays {
-            path.move(to: p(12, 12))
-            path.addLine(to: p(x, y))
-        }
-        return path
-    }
-}
-#endif

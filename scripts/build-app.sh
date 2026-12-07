@@ -34,7 +34,7 @@ if "$universal"; then lipo "$BIN" -verify_arch arm64 x86_64; fi
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/AIPacebar"
-cp build/icons/AIPacebar.icns Assets/CodexProvider.png Assets/PrivacyInfo.xcprivacy Assets/claude-statusline-export "$APP/Contents/Resources/"
+cp build/icons/AIPacebar.icns Assets/PrivacyInfo.xcprivacy Assets/claude-statusline-export "$APP/Contents/Resources/"
 cp -R Assets/Localization/*.lproj "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
