@@ -8,6 +8,7 @@ let package = Package(
         .target(name: "UsageCore", swiftSettings: [.define("AIPACEBAR_PROVIDER_ART")]),
         .executableTarget(name: "AIPacebar", dependencies: ["UsageCore"]),
         .testTarget(name: "UsageCoreTests", dependencies: ["UsageCore"]),
+        .testTarget(name: "AIPacebarTests", dependencies: ["AIPacebar"]),
     ],
     swiftLanguageModes: [.v5]
 )

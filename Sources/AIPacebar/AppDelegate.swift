@@ -12,7 +12,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private lazy var schedule = store.loadSchedule()
     /// Only providers visible in the bar are polled.
     private var states: [ProviderID: ProviderState] = [:]
-    private var pills: [PillItem] = []
+    private lazy var pill: PillItem = {
+        let menu = NSMenu()
+        menu.delegate = self
+        return PillItem(menu: menu)
+    }()
     private var layout = BarLayout(providers: [.claude])
     private var timers: [Timer] = []
     private let phoneSync = PhoneSyncPublisher()
@@ -140,9 +144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func applyDefaultLayoutWithCodex() {
-        // apply() rebuilds the pills, and a pill removed under its open menu takes the menu with
-        // it. The default run-loop mode isn't active while a menu is tracking, so this waits
-        // until the menu is closed.
+        // Don't change the automatic layout while the user is interacting with the menu.
         RunLoop.main.perform(inModes: [.default]) { [weak self] in
             MainActor.assumeIsolated {
                 // The user may have chosen a layout while the shell was starting; theirs wins.
@@ -176,8 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #endif
     }
 
-    /// Recreates the pills so they keep the provider order: status items are laid out
-    /// right to left, hence the reversed insertion. Data of providers that stay visible is kept.
+    /// Data of providers that stay visible is kept.
     private func apply(_ newLayout: BarLayout) {
         layout = newLayout
         publishPhoneDisplay()
@@ -210,13 +211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         reconcilePhoneSources().forEach { $0.refresh() }
 
-        pills.forEach { $0.remove() }
-        let visible: [ProviderID?] = newLayout.providers.isEmpty ? [nil] : newLayout.providers.map(Optional.some)
-        pills = visible.reversed().map { provider in
-            let menu = NSMenu()
-            menu.delegate = self
-            return PillItem(provider: provider, menu: menu)
-        }
         redrawAll()
     }
 
@@ -300,16 +294,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func redrawAll() {
-        for pill in pills {
-            pill.redraw(state: pill.provider.flatMap { states[$0] }, schedule: schedule)
-        }
+        pill.redraw(states: visibleStates, schedule: schedule)
     }
+
+    private var visibleStates: [ProviderState] { layout.providers.compactMap { states[$0] } }
 
     // MARK: - Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        guard pill.statusItem.menu === menu else { return }
         menu.removeAllItems()
-        guard let pill = pills.first(where: { $0.statusItem.menu === menu }) else { return }
 
         #if AIPACEBAR_APP_STORE
         if liveLayout != nil {
@@ -318,13 +312,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         #endif
 
-        if let provider = pill.provider, let state = states[provider] {
+        let visible = visibleStates
+        for (index, state) in visible.enumerated() {
+            if index > 0 { menu.addItem(.separator()) }
             let name = state.provider.displayName
             let header = NSMenuItem(title: name, action: nil, keyEquivalent: "")
             header.attributedTitle = NSAttributedString(string: name, attributes: [.font: NSFont.boldSystemFont(ofSize: 13)])
             menu.addItem(header)
             state.detailLines(schedule: schedule).forEach { menu.addItem(NSMenuItem(title: $0, action: nil, keyEquivalent: "")) }
-        } else {
+        }
+        if visible.isEmpty {
             menu.addItem(NSMenuItem(title: "AIPacebar", action: nil, keyEquivalent: ""))
         }
 
@@ -487,10 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #else
         store.saveLayout(chosen)
         #endif
-        // The click may remove its own pill, so wait for menu tracking to end.
-        RunLoop.main.perform(inModes: [.default]) { [weak self] in
-            MainActor.assumeIsolated { self?.apply(chosen) }
-        }
+        apply(chosen)
     }
 
     @objc private func hourClicked(_ sender: NSMenuItem) {
