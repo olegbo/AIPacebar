@@ -21,6 +21,14 @@ NOTARY_PROFILE='…' ./scripts/package-release.sh --notarize
 
 > AIPacebar показывает недельные лимиты Claude и Codex и сравнивает расход с вашим рабочим временем. Для Claude требуется подключить экспорт status line, для Codex — установить CLI и войти в него. macOS 13+, Apple silicon и Intel.
 
+### Выпуски 10 декабря 2026 года
+
+- [GitHub 1.0.1 Preview](https://github.com/olegbo/AIPacebar/releases/tag/v1.0.1-preview.1) содержит DMG и ZIP для macOS 13+ на Apple silicon и Intel. Это ad-hoc-подпись без нотарификации. Публичный вариант исключает код чтения данных входа Claude и использует снимок status line. Локальная сборка из исходников может опрашивать Claude напрямую.
+- К тому же выпуску приложены архив Ubuntu/Debian и пакет `aipacebar-collector_1.0.1_all.deb` с контрольными суммами SHA-256. Обновление через `apt upgrade` требует подключения [подписанного репозитория](https://olegbo.github.io/AIPacebar/). См. [порядок публикации APT](PUBLISH_APT.md).
+- Публикация на GitHub не обновляет Mac App Store. iPhone 1.0 (100) и 1.0 (101) выпущены отдельным каналом TestFlight.
+
+Перед публикацией Mac проверяйте `lipo -archs`, `codesign --verify --strict`, целостность ZIP и DMG и совпадение SHA-256 с файлами в GitHub. Если при параллельной сборке падают тесты Codex с короткими тайм-аутами, повторите полный прогон через `swift test --no-parallel`.
+
 ## Mac App Store
 
 Коротко: `fastlane mac release` собирает архив, загружает dSYM в Sentry, экспортирует pkg и отправляет его в App Store Connect. Подробности есть в [BUILD.md](BUILD.md#mac-app-store). Ниже описано, что делает каждый шаг.

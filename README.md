@@ -54,7 +54,7 @@ AIPacebar перечитывает источники каждые 5 минут,
 
 ## Ubuntu и Debian
 
-Сборщик AIPacebar опрашивает недельные лимиты Claude Code и Codex в фоне и отправляет их на iPhone. [Установка, запуск и подключение](collector/README.md).
+Сборщик AIPacebar опрашивает недельные лимиты Claude Code и Codex в фоне и отправляет их на iPhone. [Установка и подключение через APT или архив](collector/README.md). Для сопровождения см. [публикацию APT-пакетов](docs/PUBLISH_APT.md) и [архитектуру синхронизации](docs/SYNC_DESIGN.md).
 
 ## Сборка
 

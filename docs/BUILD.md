@@ -21,7 +21,7 @@ fastlane mac release             # Mac App Store → App Store Connect / TestFli
 2. Инструменты: `brew install xcodegen fastlane sentry-cli`, [uv](https://docs.astral.sh/uv/) для Python-проверки TestFlight.
 3. В связке ключей должен быть сертификат **Apple Distribution** команды `XCM3V46RCT`. Для Mac App Store нужен ещё **Mac Installer Distribution**.
 4. Для iPhone установлены профили `AIPacebar Phone App Store` и `AIPacebar Widget App Store`. Mac-сборка подписывается автоматически, и Xcode сам скачивает профили.
-5. API-ключ App Store Connect команды `XCM3V46RCT`: ID `A693629KWY`, файл `~/.appstoreconnect/private_keys/AuthKey_A693629KWY.p8`. Issuer ID на этой машине не записан. Он показан в App Store Connect над списком ключей: Users and Access → Integrations → App Store Connect API.
+5. API-ключ App Store Connect команды `XCM3V46RCT`: ID `A693629KWY`, файл `~/.appstoreconnect/private_keys/AuthKey_A693629KWY.p8`. Issuer ID берётся из App Store Connect или из настроенного локального хранилища: Users and Access → Integrations → App Store Connect API.
 6. Скопировать `fastlane/.env.example` в `fastlane/.env` и заполнить `ASC_KEY_ID` и `ASC_ISSUER_ID`. Если ключ лежит в другом месте, указать `ASC_KEY_PATH`. Файл `fastlane/.env` в git не попадает, fastlane читает его сам при каждом запуске.
 7. Для Mac App Store в тот же `.env` добавить `SENTRY_DSN` (Client Keys проекта `aipacebar` на `sentry.olegb.dev`) и `SENTRY_AUTH_TOKEN` с правом загружать debug files.
 
@@ -37,10 +37,10 @@ fastlane mac release             # Mac App Store → App Store Connect / TestFli
 
 `fastlane ios release` делает то же без флага internal-only, так что сборку можно выбрать на странице версии и отправить на ревью. С `submit:true` лейн после обработки отправляет версию на ревью через `deliver`. Метаданные и скриншоты при этом не трогаются, их ведут вручную по [APP_STORE_IOS.md](APP_STORE_IOS.md). Ручной релиз после одобрения (`automatic_release: false`).
 
-Ручной путь:
+Для ручной сборки задайте `NEXT_BUILD_NUMBER` и `APP_VERSION` по данным App Store Connect.
 
 ```sh
-BUILD_NUMBER=14 ./scripts/archive-phone.sh
+BUILD_NUMBER="$NEXT_BUILD_NUMBER" APP_VERSION="$APP_VERSION" ./scripts/archive-phone.sh
 ./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive            # internal
 ./scripts/upload-phone-testflight.sh --app-store build/AIPacebarPhone.xcarchive # для ревью
 ```
@@ -50,25 +50,25 @@ BUILD_NUMBER=14 ./scripts/archive-phone.sh
 Если в окружении нет `ASC_KEY_ID` и `ASC_ISSUER_ID`, `scripts/upload-phone-testflight.sh` загружает сборку через учётку, под которой залогинен Xcode (Settings → Accounts). Fastlane в этом случае не нужен. Номер сборки придётся задать вручную: если он занят, Apple отклонит загрузку с ошибкой «The bundle version must be higher than the previously uploaded version: ‘N’», и тогда нужно повторить с N + 1. Проверить, попала ли сборка в группу TestFlight, без ключа нельзя. Обычно Apple сама раздаёт её в **AIPacebar Internal Auto** после обработки.
 
 ```sh
-BUILD_NUMBER=15 ./scripts/archive-phone.sh
+BUILD_NUMBER="$NEXT_BUILD_NUMBER" APP_VERSION="$APP_VERSION" ./scripts/archive-phone.sh
 ./scripts/upload-phone-testflight.sh build/AIPacebarPhone.xcarchive
 ```
 
-Из Claude Code обе команды запускаются только без песочницы, иначе нет доступа к связке ключей и к Apple.
+Для подписи и загрузки нужны доступ к Связке ключей и сеть. Если Xcode сообщает `Failed to Use Accounts` или не находит `Xcode-Token`, используйте API-ключ App Store Connect. Уже подписанный архив можно загрузить этим способом без пересборки, если Apple ещё не приняла его.
 
 ### Загруженные сборки
 
 | Дата | Версия | Сборка | Как | Что внутри |
 |---|---|---|---|---|
 | 2026-12-06 | 0.1.0 | 14 | Xcode-учётка, internal | метки на пилюлях (`PacePillView`), до коммита |
+| 2026-12-10 | 1.0 | 100 | API-ключ, internal | Несколько машин, Keychain, один источник в виджете |
+| 2026-12-10 | 1.0 | 101 | API-ключ, internal | До двух источников одновременно на экране блокировки |
 
-Номер 13 к этому времени уже был занят. Следующий свободный номер — 15.
-
-Если Apple уже приняла IPA, но проверка не дождалась обработки, повторно не загружайте. Достаточно повторить проверку:
+Обе сборки 1.0 проверены в группе **AIPacebar Internal Auto**. Тег GitHub `v1.0.1-preview.1` относится к Mac и Linux. Исходники виджета в публичном `main` на момент выпуска 101 ещё показывали один источник. Перед повторной сборкой проверьте, что выбранный снимок iOS содержит переключатели двух источников. Номера в таблице исторические. Перед выпуском проверяйте следующий номер в App Store Connect. Если Apple уже приняла IPA, но проверка не дождалась обработки, повторите проверку для нужной версии, а не загрузку:
 
 ```sh
 uv run --project service --locked python scripts/testflight-internal.py \
-  --version 0.1.0 --build 14 --wait-seconds 600 --apply
+  --version 1.0 --build 101 --wait-seconds 600 --apply
 ```
 
 ## Mac App Store
@@ -81,7 +81,7 @@ uv run --project service --locked python scripts/testflight-internal.py \
 4. `scripts/export-store.sh` экспортирует `build/store-export/AIPacebar.pkg`.
 5. Загружает pkg в App Store Connect. Сборка появляется в TestFlight для macOS и на странице версии. С `submit:true` лейн дожидается обработки и отправляет версию на ревью.
 
-Ручной путь:
+Для ручной сборки задайте `NEXT_BUILD_NUMBER` и `APP_VERSION` по данным App Store Connect.
 
 ```sh
 APPLE_TEAM_ID=XCM3V46RCT APP_BUILD_NUMBER=5 SENTRY_DSN=… ./scripts/archive-store.sh
