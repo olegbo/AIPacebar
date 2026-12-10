@@ -1,0 +1,9 @@
+[Unit]
+Description=AIPacebar weekly limit collector
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/aipacebar/systemd.env
+ExecStart=%h/.local/bin/aipacebar-collector run
+TimeoutStartSec=60
+UMask=0077

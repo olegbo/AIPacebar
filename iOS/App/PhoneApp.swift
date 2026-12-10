@@ -6,13 +6,21 @@ struct PhoneApp: App {
     var body: some Scene { WindowGroup { SetupView() } }
 }
 
+@MainActor
 struct SetupView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var readerKey = PhoneSync.previousReaderKey
-    @State private var current = PhoneSync.cached
+    @State private var readerKey = ""
+    @State private var sourceName = ""
+    @State private var connections = PhoneSync.connections
+    @State private var widgetSource = PhoneSync.selected?.id
+    @State private var readings: [UUID: Readings] = [:]
+    @State private var failures: [UUID: LocalizedStringKey] = [:]
     @State private var selectedProviders = Set(PhoneSync.visibleProviders)
     @State private var demoMode = PhoneSync.isDemo
     @State private var status: LocalizedStringKey?
+    @State private var editing: PhoneSync.Connection?
+    @State private var reconnecting: PhoneSync.Connection?
+    @State private var editedName = ""
     @State private var busy = false
     @State private var saving = false
 
@@ -23,74 +31,112 @@ struct SetupView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
-                        VStack(spacing: 8) {
-                            if visibleProviders.isEmpty {
-                                Text("No providers selected").foregroundStyle(.secondary)
+                if demoMode {
+                    Section { limits(PhoneSync.cached) } header: { Text("Demo data") }
+                } else if connections.isEmpty {
+                    Section { Text("No sources connected").foregroundStyle(.secondary) }
+                } else {
+                    ForEach(connections) { connection in
+                        let snapshot = readings[connection.id] ?? PhoneSync.cached(connection)
+                        Section {
+                            limits(snapshot)
+                            if let failure = failures[connection.id] {
+                                Text(failure).foregroundStyle(.secondary)
                             }
-                            ForEach(visibleProviders, id: \.self) { source in
-                                PhonePill(source: source, reading: current[source], date: context.date,
-                                          display: current.display?.settings, height: 42, demo: demoMode)
+                            Button("Rename source") {
+                                editedName = connection.name
+                                editing = connection
                             }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                } footer: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(current.display == nil
-                             ? "Top: limit used. Bottom: days elapsed."
-                             : "Top: limit used. Bottom: work time elapsed.")
-                        if demoMode {
-                            Text("Demo data")
-                        } else if let last = visibleProviders.compactMap({ current[$0]?.observedAt }).max() {
-                            Text("Last reading: \(last, style: .relative) ago")
-                        } else if !visibleProviders.isEmpty {
-                            Text("No reading yet")
+                            Button("Reconnect source") {
+                                reconnecting = connection
+                                sourceName = ""
+                                readerKey = ""
+                                status = nil
+                            }
+                            .disabled(saving)
+                            Button("Remove source", role: .destructive) { remove(connection) }
+                                .disabled(saving)
+                        } header: {
+                            sourceTitle(connection)
+                        } footer: {
+                            Text(snapshot.display == nil
+                                 ? "Top: limit used. Bottom: days elapsed."
+                                 : "Top: limit used. Bottom: work time elapsed.")
                         }
                     }
                 }
                 Section {
+                    if let reconnecting {
+                        sourceTitle(reconnecting).foregroundStyle(.secondary)
+                        Button("Cancel") { cancelReconnect() }.disabled(saving)
+                    } else {
+                        TextField("Source name", text: $sourceName)
+                    }
+                    SecureField(reconnecting == nil ? "Pairing code or reader key" : "Pairing code", text: $readerKey)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .submitLabel(.done)
+                        .onSubmit { Task { await saveKey() } }
+                    Button(reconnecting == nil ? "Connect source" : "Reconnect source") { Task { await saveKey() } }
+                        .disabled(saving || readerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if let status { Text(status).foregroundStyle(.secondary) }
+                } header: {
+                    Text("Sources")
+                } footer: {
+                    Text("Use a code from AIPacebar on your Mac or from the Ubuntu collector. A new code can also reconnect an existing source.")
+                }
+                Section {
+                    if !connections.isEmpty {
+                        Picker("Widget source", selection: $widgetSource) {
+                            ForEach(connections) { connection in
+                                sourceTitle(connection).tag(Optional(connection.id))
+                            }
+                        }
+                        .onChange(of: widgetSource) { _, id in
+                            if let id { PhoneSync.select(id) }
+                            reloadWidget()
+                            Task { await PhoneSync.registerIfNeeded() }
+                        }
+                    }
                     ForEach(UsageSource.allCases, id: \.self) { source in
                         Toggle(source.title, isOn: providerBinding(source))
                     }
                 } header: {
                     Text("Show on iPhone")
                 } footer: {
-                    Text("This also controls your iPhone widgets. It does not change your Mac.")
-                }
-                Section {
-                    SecureField("Reader key", text: $readerKey)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                        .submitLabel(.done)
-                        .onSubmit { Task { await saveKey() } }
-                    Button("Save and refresh") { Task { await saveKey() } }
-                        .disabled(saving || busy || readerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if let status { Text(status).foregroundStyle(.secondary) }
-                } header: {
-                    Text("Access")
-                } footer: {
-                    if PhoneSync.config != nil { Text("Key saved") }
+                    Text("This also controls your iPhone widgets.")
                 }
                 Section {
                     Button(demoMode ? "Exit demo" : "Try demo") {
                         demoMode.toggle()
                         PhoneSync.setDemo(demoMode)
-                        current = PhoneSync.cached
-                        status = nil
-                        WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
-                        if !demoMode && PhoneSync.config != nil { Task { await refresh() } }
+                        reloadWidget()
+                        Task { await refresh() }
                     }
-                    .disabled(busy || saving)
+                    .disabled(saving)
                     Text("Add the AIPacebar rectangle below the clock on your Lock Screen.")
                         .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("AIPacebar")
+            .alert("Rename source", isPresented: Binding(get: { editing != nil },
+                                                         set: { if !$0 { editing = nil } })) {
+                TextField("Source name", text: $editedName)
+                Button("Save") {
+                    if let editing {
+                        do { try PhoneSync.rename(editing.id, editedName) }
+                        catch { status = "Could not rename this source" }
+                    }
+                    editing = nil
+                    reloadConnections()
+                }
+                Button("Cancel", role: .cancel) { editing = nil }
+            }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                await PhoneSync.migrateIfNeeded()
+                reloadConnections()
                 while !Task.isCancelled {
-                    if !saving, !PhoneSync.isDemo, PhoneSync.config != nil { await refresh(reloadWidget: false) }
+                    if !saving { await refresh() }
                     do { try await Task.sleep(for: .seconds(60)) }
                     catch { return }
                 }
@@ -99,57 +145,140 @@ struct SetupView: View {
         }
     }
 
+    private func sourceTitle(_ source: PhoneSync.Connection) -> Text {
+        if !source.name.isEmpty { return Text(verbatim: source.name) }
+        if connections.first?.id == source.id { return Text("Source 1") }
+        let number = (connections.firstIndex { $0.id == source.id } ?? 0) + 1
+        return Text("Source \(number)")
+    }
+
+    private func limits(_ snapshot: Readings) -> some View {
+        TimelineView(.periodic(from: .now, by: 60)) { context in
+            VStack(spacing: 8) {
+                if visibleProviders.isEmpty {
+                    Text("No providers selected").foregroundStyle(.secondary)
+                }
+                ForEach(visibleProviders, id: \.self) { source in
+                    let reading = snapshot[source]
+                    PhonePill(source: source, reading: reading, date: context.date,
+                              display: snapshot.display?.settings, height: 42, demo: demoMode)
+                    if let reading, reading.resetAt <= context.date {
+                        Text("Waiting for the next reading after reset").font(.caption).foregroundStyle(.secondary)
+                    } else if let reading, reading.staleAt <= context.date {
+                        Text("Reading is out of date").font(.caption).foregroundStyle(.secondary)
+                    } else if reading == nil {
+                        Text("No reading yet").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
     private func providerBinding(_ source: UsageSource) -> Binding<Bool> {
         Binding(get: { selectedProviders.contains(source) }, set: { enabled in
             if enabled { selectedProviders.insert(source) }
             else { selectedProviders.remove(source) }
             PhoneSync.saveVisibleProviders(selectedProviders)
-            WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
+            reloadWidget()
         })
     }
 
-    @MainActor
+    private func reloadWidget() { WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining") }
+
+    private func reloadConnections() {
+        connections = PhoneSync.connections
+        widgetSource = PhoneSync.selected?.id
+    }
+
+    private func remove(_ connection: PhoneSync.Connection) {
+        do {
+            try PhoneSync.remove(connection)
+        } catch {
+            status = "Could not remove this source"
+            return
+        }
+        if reconnecting?.id == connection.id { cancelReconnect() }
+        readings.removeValue(forKey: connection.id)
+        failures.removeValue(forKey: connection.id)
+        reloadConnections()
+        reloadWidget()
+        Task { await PhoneSync.registerIfNeeded() }
+    }
+
+    private func cancelReconnect() {
+        reconnecting = nil
+        readerKey = ""
+        status = nil
+    }
+
     private func saveKey() async {
-        guard !saving, !busy, !readerKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !saving else { return }
         saving = true
         defer { saving = false }
         do {
-            try await PhoneSync.connect(readerKey)
+            try await PhoneSync.connect(readerKey, name: sourceName, replacing: reconnecting?.id)
+            if let reconnecting {
+                readings.removeValue(forKey: reconnecting.id)
+                failures.removeValue(forKey: reconnecting.id)
+            }
+            reconnecting = nil
             readerKey = ""
-            demoMode = false
-            current = PhoneSync.cached
+            sourceName = ""
             status = nil
-            WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining")
+            demoMode = false
+            reloadConnections()
+            reloadWidget()
             await refresh()
         } catch PhoneSync.Failure.unauthorized {
             status = "Reader key was rejected"
         } catch PhoneSync.Failure.settings {
             status = "Check the reader key"
+        } catch PhoneSync.Failure.conflict {
+            status = "This code or key cannot connect the selected source."
         } catch {
             status = "Could not connect. Check your internet connection and try again."
         }
     }
 
-    private func refresh(reloadWidget: Bool = true) async {
-        guard !busy, PhoneSync.config != nil || PhoneSync.isDemo else { return }
+    private func refresh() async {
+        guard !busy else { return }
         busy = true
         defer { busy = false }
+        if !demoMode {
+            // Bound concurrency to avoid a large source list tripping the cloud burst limit.
+            let batch = PhoneSync.connections
+            for offset in stride(from: 0, to: batch.count, by: 4) {
+                if Task.isCancelled { break }
+                await withTaskGroup(of: Void.self) { group in
+                    for source in batch[offset ..< min(offset + 4, batch.count)] {
+                        group.addTask { await refresh(source) }
+                    }
+                }
+            }
+        }
+        await PhoneSync.registerIfNeeded()
+    }
+
+    private func refresh(_ source: PhoneSync.Connection) async {
         do {
-            let incoming = try await PhoneSync.latest()
-            let changed = incoming.hasDisplayChanges(from: current)
-            current = incoming
-            status = nil
-            await PhoneSync.registerIfNeeded()
-            if reloadWidget || changed { WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining") }
-        } catch PhoneSync.Failure.unauthorized {
-            let cleared = PhoneSync.cached
-            let changed = cleared.hasDisplayChanges(from: current)
-            current = cleared
-            status = "Reader key was rejected"
-            if reloadWidget || changed { WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining") }
+            let value = try await PhoneSync.latest(source)
+            guard !demoMode, PhoneSync.connections.contains(where: { $0.id == source.id && $0.readerKey == source.readerKey })
+            else { return }
+            let changed = value.hasDisplayChanges(from: readings[source.id] ?? .init())
+            readings[source.id] = value
+            failures[source.id] = nil
+            if changed, widgetSource == source.id { reloadWidget() }
         } catch {
-            current = PhoneSync.cached
-            status = "Could not reach the AIPacebar service"
+            guard !demoMode, PhoneSync.connections.contains(where: { $0.id == source.id && $0.readerKey == source.readerKey })
+            else { return }
+            if case PhoneSync.Failure.unauthorized = error {
+                readings[source.id] = .init()
+                failures[source.id] = "Source access was revoked. Reconnect it with a new code."
+                if widgetSource == source.id { reloadWidget() }
+            } else {
+                failures[source.id] = "Could not refresh this source"
+            }
         }
     }
 }

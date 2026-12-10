@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS cloud_phones (
  retry_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS cloud_phones_account ON cloud_phones(account);
+ALTER TABLE cloud_phones ADD COLUMN IF NOT EXISTS device uuid;
+ALTER TABLE cloud_phones ADD COLUMN IF NOT EXISTS widget_sequence bigint;
+ALTER TABLE cloud_phones ADD COLUMN IF NOT EXISTS recovery_digest bytea;
+CREATE UNIQUE INDEX IF NOT EXISTS cloud_phones_device ON cloud_phones(account, device);
 """
 
 
@@ -65,6 +69,18 @@ class Redeem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     code: Annotated[str, Field(min_length=20, max_length=80)]
     installation: UUID | None = None
+    device: UUID | None = None
+    expected_source: UUID | None = None
+    reconnect: bool = False
+
+
+class BindPhone(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device: UUID
+
+
+class CloudWidgetRegistration(WidgetRegistration):
+    sequence: Annotated[int, Field(ge=0, le=253402300799000000)] | None = None
 
 
 def digest(value: str) -> bytes:
@@ -238,10 +254,16 @@ def create_app(settings: Settings | None = None, sender=None, *, enrollment_key:
         return {"code": code, "expires_in": 300}
 
     @app.post("/v1/pairing/redeem", status_code=201)
-    async def redeem(body: Redeem, request: Request):
+    async def redeem(body: Redeem, request: Request, authorization: AUTH = None):
+        if body.installation is not None and body.device is not None:
+            raise HTTPException(422, "Specify one installation identifier")
+        if body.reconnect and body.device is None:
+            raise HTTPException(422, "A reconnect requires a device")
         if not re.fullmatch(r"p_[A-Za-z0-9_-]{43}", body.code):
             raise HTTPException(401, "Invalid or expired pairing code")
         key, ident = token("r_"), body.installation or uuid4()
+        reused_reader = False
+        recovery_digest = None
         async with request.app.state.pool.connection() as conn:
             pair = await (await conn.execute("""
                 SELECT a.id FROM cloud_accounts a JOIN cloud_pairs p ON p.account=a.id
@@ -250,6 +272,45 @@ def create_app(settings: Settings | None = None, sender=None, *, enrollment_key:
             if pair is None:
                 raise HTTPException(401, "Invalid or expired pairing code")
             account = pair["id"]
+            if body.expected_source is not None and body.expected_source != account:
+                raise HTTPException(409, "Pairing code belongs to another source")
+            bound = None
+            if body.device is not None:
+                bound = await (await conn.execute("""
+                    SELECT id,recovery_digest FROM cloud_phones WHERE account=%s AND device=%s
+                """, (account, body.device))).fetchone()
+                if bound:
+                    ident = bound["id"]
+            previous = None
+            reader = None
+            if body.device is not None and authorization is not None:
+                reader = credential(authorization, "r_")
+                previous = await (await conn.execute("""
+                    SELECT id,account,device FROM cloud_phones WHERE reader_digest=%s
+                """, (reader,))).fetchone()
+            # The old key can prove which row to recover only with a fresh code for
+            # the same account and device. None of the reader routes accept it.
+            recovering = (
+                bound is not None and reader is not None and bound["recovery_digest"] is not None
+                and secrets.compare_digest(reader, bound["recovery_digest"])
+            )
+            if body.reconnect and body.expected_source is None and (
+                not recovering and (previous is None or previous["account"] != account)
+            ):
+                raise HTTPException(409, "Cannot verify the previous source")
+            reused_reader = recovering
+            if body.device is not None:
+                if previous and previous["account"] == account:
+                    # Report the matching reader even if a separate migration reached the
+                    # server but the client never received its real installation ID.
+                    previous = await (await conn.execute("""
+                        SELECT id,device FROM cloud_phones WHERE account=%s AND reader_digest=%s
+                        FOR UPDATE
+                    """, (account, reader))).fetchone()
+                    if previous and (previous["id"] == ident or (not bound and previous["device"] is None)):
+                        ident = previous["id"]
+                        reused_reader = True
+                        recovery_digest = reader
             removed = await (await conn.execute("""
                 DELETE FROM cloud_pairs WHERE account=%s AND code_digest=%s AND expires_at>now() RETURNING account
             """, (account, digest(body.code)))).fetchone()
@@ -262,13 +323,39 @@ def create_app(settings: Settings | None = None, sender=None, *, enrollment_key:
             if existing is None and count["n"] >= 10:
                 raise HTTPException(409, "Too many paired devices")
             added = await (await conn.execute("""
-                INSERT INTO cloud_phones (account,id,reader_digest) VALUES (%s,%s,%s)
-                ON CONFLICT (id) DO UPDATE SET reader_digest=EXCLUDED.reader_digest
+                INSERT INTO cloud_phones (account,id,reader_digest,device,recovery_digest) VALUES (%s,%s,%s,%s,%s)
+                ON CONFLICT (id) DO UPDATE SET reader_digest=EXCLUDED.reader_digest,
+                    device=COALESCE(EXCLUDED.device,cloud_phones.device),
+                    recovery_digest=COALESCE(EXCLUDED.recovery_digest,cloud_phones.recovery_digest)
                     WHERE cloud_phones.account=EXCLUDED.account RETURNING id
-            """, (account, ident, digest(key)))).fetchone()
+            """, (account, ident, digest(key), body.device, recovery_digest))).fetchone()
             if added is None:
                 raise HTTPException(409, "Installation belongs to another account")
-        return {"reader_key": key, "installation": ident}
+        return {"reader_key": key, "installation": ident, "source": account, "reused_reader": reused_reader}
+
+    @app.put("/v1/phone")
+    async def bind_phone(body: BindPhone, request: Request, authorization: AUTH = None):
+        async with request.app.state.pool.connection() as conn:
+            account, ident = await phone(conn, authorization)
+            await conn.execute("SELECT id FROM cloud_accounts WHERE id=%s FOR UPDATE", (account,))
+            changed = await (await conn.execute("""
+                UPDATE cloud_phones SET device=%s WHERE account=%s AND id=%s AND reader_digest=%s
+                AND (device IS NULL OR device=%s)
+                AND NOT EXISTS (
+                    SELECT 1 FROM cloud_phones WHERE account=%s AND device=%s AND id<>%s
+                ) RETURNING id
+            """, (body.device, account, ident, credential(authorization, "r_"), body.device,
+                  account, body.device, ident))).fetchone()
+            if changed is None:
+                raise HTTPException(409, "Phone already bound")
+        return {"installation": ident, "source": account}
+
+    @app.delete("/v1/phone", status_code=204)
+    async def disconnect_phone(request: Request, authorization: AUTH = None):
+        async with request.app.state.pool.connection() as conn:
+            await conn.execute("DELETE FROM cloud_phones WHERE reader_digest=%s",
+                               (credential(authorization, "r_"),))
+        return Response(status_code=204)
 
     @app.delete("/v1/pairing/phones", status_code=204)
     async def revoke_phones(request: Request, authorization: AUTH = None):
@@ -281,8 +368,8 @@ def create_app(settings: Settings | None = None, sender=None, *, enrollment_key:
     @app.delete("/v1/cloud/account", status_code=204)
     async def delete_account(request: Request, authorization: AUTH = None):
         async with request.app.state.pool.connection() as conn:
-            account = await owner(conn, authorization)
-            await conn.execute("DELETE FROM cloud_accounts WHERE id=%s", (account,))
+            await conn.execute("DELETE FROM cloud_accounts WHERE writer_digest=%s",
+                               (credential(authorization, "w_"),))
         return Response(status_code=204)
 
     @app.get("/v1/view", response_model=PhoneView)
@@ -342,17 +429,33 @@ def create_app(settings: Settings | None = None, sender=None, *, enrollment_key:
         return {"stored": True, "changed": changed}
 
     @app.put("/v1/widgets/{installation}", status_code=204)
-    async def register(installation: UUID, body: WidgetRegistration, request: Request, authorization: AUTH = None):
+    async def register(installation: UUID, body: CloudWidgetRegistration, request: Request, authorization: AUTH = None):
         state = request.app.state
         async with state.pool.connection() as conn:
             account, ident = await phone(conn, authorization)
             if ident != installation:
                 raise HTTPException(404, "Unknown device")
+            reader = credential(authorization, "r_")
+            previous = await (await conn.execute("""
+                SELECT push_token,widget_sequence FROM cloud_phones
+                WHERE id=%s AND reader_digest=%s FOR UPDATE
+            """, (ident, reader))).fetchone()
+            if previous is None:
+                raise HTTPException(401, "Unauthorized")
+            sequence = previous["widget_sequence"] or 0
+            if body.sequence is not None:
+                if body.sequence == sequence and body.token == previous["push_token"]:
+                    return Response(status_code=204)
+                if body.sequence != sequence + 1:
+                    return JSONResponse(status_code=409, content={"sequence": sequence})
             await conn.execute("""
-                UPDATE cloud_phones p SET push_token=%s, delivered_revision=GREATEST(a.revision-1,0),retry_at=now()
+                UPDATE cloud_phones p SET push_token=%s, widget_sequence=%s,
+                delivered_revision=CASE WHEN p.push_token IS DISTINCT FROM %s
+                    THEN GREATEST(a.revision-1,0) ELSE p.delivered_revision END,
+                retry_at=CASE WHEN p.push_token IS DISTINCT FROM %s THEN now() ELSE p.retry_at END
                 FROM cloud_accounts a WHERE p.account=a.id AND a.id=%s AND p.id=%s
-                AND p.reader_digest=%s AND p.push_token IS DISTINCT FROM %s
-            """, (body.token, account, ident, credential(authorization, "r_"), body.token))
+                AND p.reader_digest=%s
+            """, (body.token, sequence + 1, body.token, body.token, account, ident, reader))
         if body.token:
             await wake(state)
         return Response(status_code=204)

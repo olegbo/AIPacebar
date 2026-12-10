@@ -8,7 +8,8 @@ struct Entry: TimelineEntry {
     var demo = false
 }
 
-struct LimitsTimeline: TimelineProvider {
+@MainActor
+struct LimitsTimeline: @preconcurrency TimelineProvider {
     func placeholder(in context: Context) -> Entry {
         let now = Date()
         let reset = now.addingTimeInterval(86_400)
@@ -26,10 +27,8 @@ struct LimitsTimeline: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
         Task {
             async let registration: Void = PhoneSync.registerIfNeeded()
-            let readings: Readings
-            do { readings = try await PhoneSync.latest() }
-            catch { readings = PhoneSync.cached }
-            await registration
+            _ = try? await PhoneSync.latest()
+            let readings = PhoneSync.cached
             let demo = PhoneSync.isDemo
             let providers = PhoneSync.visibleProviders
             let now = Date()
@@ -39,14 +38,19 @@ struct LimitsTimeline: TimelineProvider {
                 .filter { $0 > now }.sorted()
             let entries = ([now] + dates).map { Entry(date: $0, readings: readings, providers: providers, demo: demo) }
             completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
+            // Registration and offline revokes do not gate rendering the selected source.
+            await registration
         }
     }
 }
 
 struct LimitsPushHandler: WidgetPushHandler {
     func pushTokenDidChange(_ pushInfo: WidgetPushInfo, widgets: [WidgetInfo]) {
-        PhoneSync.recordPushToken(widgets.isEmpty ? nil : pushInfo.token)
-        Task { await PhoneSync.registerIfNeeded() }
+        let token = widgets.isEmpty ? nil : pushInfo.token
+        Task { @MainActor in
+            PhoneSync.recordPushToken(token)
+            await PhoneSync.registerIfNeeded()
+        }
     }
 }
 
@@ -90,7 +94,7 @@ struct LimitsWidget: Widget {
             LimitsWidgetView(entry: entry)
         }
         .configurationDisplayName("Claude and Codex usage")
-        .description("Weekly limit usage for Claude and Codex from AIPacebar on your Mac.")
+        .description("Weekly limit usage for Claude and Codex from your chosen source.")
         .supportedFamilies([.accessoryRectangular, .systemSmall])
         .contentMarginsDisabled()
         .pushHandler(LimitsPushHandler.self)
