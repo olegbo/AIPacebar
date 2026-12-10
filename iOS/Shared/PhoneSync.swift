@@ -43,6 +43,13 @@ struct Readings: Codable {
     }
 }
 
+struct WidgetSourceSnapshot: Identifiable {
+    let id: UUID?
+    let name: String
+    let number: Int
+    let readings: Readings
+}
+
 enum PhoneProviders {
     private static let storageKey = "phone.visibleProviders"
 
@@ -159,6 +166,8 @@ enum PhoneSync {
     private static let secureMarker = "phone.secureStorageInitialized"
     private static let removalsKey = "phone.pendingRemovals"
     private static let selectedKey = "phone.widgetSource"
+    private static let selectedSourcesKey = "phone.widgetSources"
+    static let widgetSourceLimit = 2
     private static var reconciling = false
     private static var needsReconcile = false
 
@@ -207,10 +216,13 @@ enum PhoneSync {
         return saved
     }
 
-    static var selected: Connection? {
+    static var widgetConnections: [Connection] {
         let all = connections
-        let id = load(UUID.self, selectedKey)
-        return all.first { $0.id == id } ?? all.first
+        if let ids = load([UUID].self, selectedSourcesKey) {
+            return Array(all.filter { ids.contains($0.id) }.prefix(widgetSourceLimit))
+        }
+        let legacy = load(UUID.self, selectedKey)
+        return (all.first { $0.id == legacy } ?? all.first).map { [$0] } ?? []
     }
 
     static var isDemo: Bool { shared?.bool(forKey: "demoMode") == true }
@@ -222,9 +234,9 @@ enum PhoneSync {
         if let shared { PhoneProviders.save(providers, to: shared) }
     }
 
-    static func select(_ id: UUID) {
-        guard connections.contains(where: { $0.id == id }) else { return }
-        save(id, selectedKey)
+    static func selectWidgetSources(_ ids: Set<UUID>) {
+        let ordered = connections.map(\.id).filter { ids.contains($0) }
+        save(Array(ordered.prefix(widgetSourceLimit)), selectedSourcesKey)
     }
 
     static func rename(_ id: UUID, _ name: String) throws {
@@ -276,9 +288,17 @@ enum PhoneSync {
 
     static var cached: Readings {
         if isDemo { return demoReadings() }
-        return selected.map(cached(_:)) ?? .init()
+        return widgetConnections.first.map(cached(_:)) ?? .init()
     }
 
+    static var widgetSnapshots: [WidgetSourceSnapshot] {
+        if isDemo { return [.init(id: nil, name: "", number: 1, readings: demoReadings())] }
+        let all = connections
+        return widgetConnections.map { item in
+            .init(id: item.id, name: item.name,
+                  number: (all.firstIndex { $0.id == item.id } ?? 0) + 1, readings: cached(item))
+        }
+    }
     static func cached(_ item: Connection) -> Readings {
         load(Readings.self, cacheKey(item)) ?? .init()
     }
@@ -348,6 +368,7 @@ enum PhoneSync {
         }
         var all = connections
         var retiredReaders: [String] = []
+        var widgetReplacement: Set<UUID>?
         let title = cleanName(name)
         let match = all.firstIndex { $0.source == proposed.source || $0.installation == proposed.installation }
         let selected = (id ?? reusedID).flatMap { id in all.firstIndex { $0.id == id } }
@@ -364,7 +385,11 @@ enum PhoneSync {
             try? keychain.remove(pushKey(all[index]))
             if let match, match != index {
                 let duplicate = all.remove(at: match)
-                if self.selected?.id == duplicate.id { save(previous.id, selectedKey) }
+                var selectedIDs = Set(widgetConnections.map(\.id))
+                if selectedIDs.remove(duplicate.id) != nil {
+                    selectedIDs.insert(previous.id)
+                    widgetReplacement = selectedIDs
+                }
                 if duplicate.installation != proposed.installation { retiredReaders.append(duplicate.readerKey) }
                 shared?.removeObject(forKey: cacheKey(duplicate))
                 try? keychain.remove(pushKey(duplicate))
@@ -375,6 +400,7 @@ enum PhoneSync {
         }
         for key in retiredReaders { try removalQueue.enqueue(key) }
         try persist(all)
+        if let widgetReplacement { selectWidgetSources(widgetReplacement) }
         setDemo(false)
     }
 
@@ -489,14 +515,16 @@ enum PhoneSync {
 
     private static func desiredRegistration(for item: Connection) -> Registration {
         let token = (try? keychain.read(Registration.self, "registration"))?.token
-        return Registration(token: !isDemo && selected?.id == item.id ? token : nil)
+        return Registration(token: !isDemo && widgetConnections.contains { $0.id == item.id } ? token : nil)
     }
 
-    static func latest() async throws -> Readings {
-        if isDemo { return demoReadings() }
-        guard let entry = selected else { return .init() }
-        let result = try await latest(entry)
-        return selected?.id == entry.id && !isDemo ? result : cached
+    static func refreshWidgetSources() async {
+        guard !isDemo else { return }
+        await withTaskGroup(of: Void.self) { group in
+            for entry in widgetConnections {
+                group.addTask { _ = try? await latest(entry) }
+            }
+        }
     }
 
     static func latest(_ entry: Connection) async throws -> Readings {

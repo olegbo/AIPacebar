@@ -46,6 +46,10 @@
 "Sources" = "Источники";
 "Use a code from AIPacebar on your Mac or from the Ubuntu collector. A new code can also reconnect an existing source." = "Возьмите код в AIPacebar на Mac или в сборщике Ubuntu. Новым кодом можно переподключить уже добавленный источник.";
 "Widget source" = "Источник для виджета";
+"Lock Screen widget" = "Виджет на экране блокировки";
+"Choose up to two sources to show together." = "Выберите до двух источников. Виджет покажет их одновременно.";
+"Choose sources in AIPacebar" = "Выберите источники в AIPacebar";
+"%@. Reading is out of date." = "%@. Замер устарел.";
 "This also controls your iPhone widgets." = "Этот выбор действует и для виджетов iPhone.";
 "Save" = "Сохранить";
 "Cancel" = "Отмена";
@@ -56,3 +60,4 @@
 "Source access was revoked. Reconnect it with a new code." = "Доступ отозван. Переподключите источник с новым кодом.";
 "Could not refresh this source" = "Не удалось обновить источник";
 "Weekly limit usage for Claude and Codex from your chosen source." = "Недельные лимиты Claude и Codex из выбранного источника.";
+"Weekly limit usage for Claude and Codex from up to two sources." = "Недельные лимиты Claude и Codex из одного или двух источников.";

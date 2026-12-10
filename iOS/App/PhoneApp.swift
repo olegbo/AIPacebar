@@ -12,7 +12,7 @@ struct SetupView: View {
     @State private var readerKey = ""
     @State private var sourceName = ""
     @State private var connections = PhoneSync.connections
-    @State private var widgetSource = PhoneSync.selected?.id
+    @State private var widgetSources = Set(PhoneSync.widgetConnections.map(\.id))
     @State private var readings: [UUID: Readings] = [:]
     @State private var failures: [UUID: LocalizedStringKey] = [:]
     @State private var selectedProviders = Set(PhoneSync.visibleProviders)
@@ -84,19 +84,22 @@ struct SetupView: View {
                 } footer: {
                     Text("Use a code from AIPacebar on your Mac or from the Ubuntu collector. A new code can also reconnect an existing source.")
                 }
-                Section {
-                    if !connections.isEmpty {
-                        Picker("Widget source", selection: $widgetSource) {
-                            ForEach(connections) { connection in
-                                sourceTitle(connection).tag(Optional(connection.id))
+                if !connections.isEmpty {
+                    Section {
+                        ForEach(connections) { connection in
+                            Toggle(isOn: widgetSourceBinding(connection.id)) {
+                                sourceTitle(connection)
                             }
+                            .disabled(widgetSources.count >= PhoneSync.widgetSourceLimit
+                                      && !widgetSources.contains(connection.id))
                         }
-                        .onChange(of: widgetSource) { _, id in
-                            if let id { PhoneSync.select(id) }
-                            reloadWidget()
-                            Task { await PhoneSync.registerIfNeeded() }
-                        }
+                    } header: {
+                        Text("Lock Screen widget")
+                    } footer: {
+                        Text("Choose up to two sources to show together.")
                     }
+                }
+                Section {
                     ForEach(UsageSource.allCases, id: \.self) { source in
                         Toggle(source.title, isOn: providerBinding(source))
                     }
@@ -186,9 +189,20 @@ struct SetupView: View {
 
     private func reloadWidget() { WidgetCenter.shared.reloadTimelines(ofKind: "CodexRemaining") }
 
+    private func widgetSourceBinding(_ id: UUID) -> Binding<Bool> {
+        Binding(get: { widgetSources.contains(id) }, set: { visible in
+            if visible { widgetSources.insert(id) }
+            else { widgetSources.remove(id) }
+            PhoneSync.selectWidgetSources(widgetSources)
+            widgetSources = Set(PhoneSync.widgetConnections.map(\.id))
+            reloadWidget()
+            Task { await PhoneSync.registerIfNeeded() }
+        })
+    }
+
     private func reloadConnections() {
         connections = PhoneSync.connections
-        widgetSource = PhoneSync.selected?.id
+        widgetSources = Set(PhoneSync.widgetConnections.map(\.id))
     }
 
     private func remove(_ connection: PhoneSync.Connection) {
@@ -268,14 +282,14 @@ struct SetupView: View {
             let changed = value.hasDisplayChanges(from: readings[source.id] ?? .init())
             readings[source.id] = value
             failures[source.id] = nil
-            if changed, widgetSource == source.id { reloadWidget() }
+            if changed, widgetSources.contains(source.id) { reloadWidget() }
         } catch {
             guard !demoMode, PhoneSync.connections.contains(where: { $0.id == source.id && $0.readerKey == source.readerKey })
             else { return }
             if case PhoneSync.Failure.unauthorized = error {
                 readings[source.id] = .init()
                 failures[source.id] = "Source access was revoked. Reconnect it with a new code."
-                if widgetSource == source.id { reloadWidget() }
+                if widgetSources.contains(source.id) { reloadWidget() }
             } else {
                 failures[source.id] = "Could not refresh this source"
             }
