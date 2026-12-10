@@ -135,7 +135,7 @@ install -m 0755 collector/pace-collector.py ~/.local/bin/aipacebar-collector
 install -m 0644 collector/aipacebar-collector.service collector/aipacebar-collector.timer ~/.config/systemd/user/
 ~/.local/bin/aipacebar-collector check-codex
 ~/.local/bin/aipacebar-collector init
-~/.local/bin/aipacebar-collector setup-claude
+~/.local/bin/aipacebar-collector check-claude
 systemctl --user daemon-reload
 systemctl --user enable --now aipacebar-collector.timer
 systemctl --user start aipacebar-collector.service
@@ -147,9 +147,9 @@ systemctl --user start aipacebar-collector.service
 
 Если используете нестандартные `XDG_CONFIG_HOME` или `CODEX_HOME`, задайте их перед `init`. Команда сохраняет пути в `~/.config/aipacebar/systemd.env`, чтобы таймер после перезагрузки использовал тот же профиль. Ключей в этом файле нет.
 
-Команда `setup-claude` добавляет экспорт недельного лимита, сохраняя существующую команду status line. Свежий замер появляется во время работы Claude Code. Если окно уже сброшено, сборщик ждёт следующего замера. Codex опрашивается по таймеру независимо от Claude. В облако уходят только замеры лимитов, данные входа остаются на машине.
+Claude и Codex обновляются в фоне, без открытой сессии. Для Claude сборщик использует уже настроенный вход Claude Code и опрашивает лимит примерно раз в пять минут. `setup-claude` можно использовать дополнительно для замеров из status line, если прямой опрос недоступен. В AIPacebar отправляются только замеры, а учётные данные Claude Code используются локально для запроса к Anthropic.
 
-Запустите `~/.local/bin/aipacebar-collector pair`, вставьте одноразовый код в разделе «Источники» на iPhone и задайте имя. Повторный код от того же источника обновляет привязку. У виджета один выбранный источник, остальные видны в приложении. Для нескольких источников нужно обновить облачный API и приложение iPhone. Старый клиент по-прежнему читает один источник.
+Запустите `~/.local/bin/aipacebar-collector pair`, вставьте одноразовый код в разделе «Источники» на iPhone и задайте имя. Повторный код от того же источника обновляет привязку. В разделе «Виджет на экране блокировки» можно отметить до двух источников. Виджет покажет их одновременно. Для нескольких источников нужны актуальные версии облачного API и приложения iPhone.
 
 Чтобы удалить облачные замеры Linux и отключить все iPhone от этого источника, выполните `~/.local/bin/aipacebar-collector delete-cloud-data`. Сборщик удалит локальный ключ после подтверждения сервера. Таймер останется включён, но перестанет отправлять данные. Для новой синхронизации снова выполните `init`. Удаление источника в приложении iPhone отзывает доступ только этого телефона, не удаляя данные на сервере.
 

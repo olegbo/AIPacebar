@@ -23,6 +23,9 @@ for arg in "$@"; do
 done
 
 swift_args=(-c release)
+if [[ "${APP_PUBLIC_PREVIEW:-0}" == "1" ]]; then
+    swift_args+=(-Xswiftc -DAIPACEBAR_PUBLIC_PREVIEW)
+fi
 if "$universal"; then
     swift_args+=(--arch arm64 --arch x86_64)
 fi
@@ -62,7 +65,14 @@ plutil -lint "$APP/Contents/Info.plist" "$APP/Contents/Resources/PrivacyInfo.xcp
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
     codesign --force --sign - "$APP"
 else
-    codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP"
+    # Inspect the signing team before adding a team-scoped entitlement.
+    codesign --force --options runtime --timestamp=none --sign "$SIGN_IDENTITY" "$APP"
+    sign_entitlements=()
+    signing_details="$(codesign --display --verbose=4 "$APP" 2>&1)"
+    if grep -qx 'TeamIdentifier=XCM3V46RCT' <<< "$signing_details"; then
+        sign_entitlements=(--entitlements Store/StandaloneSharedSettings.entitlements)
+    fi
+    codesign --force --options runtime --timestamp "${sign_entitlements[@]+"${sign_entitlements[@]}"}" --sign "$SIGN_IDENTITY" "$APP"
 fi
 codesign --verify --strict "$APP"
 echo "Built $APP"

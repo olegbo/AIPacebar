@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private static let redrawInterval: TimeInterval = 60
 
     private let language = AppLanguage.current
-    private let store = SettingsStore()
+    private let store = MacPreferences()
     private let cursorSource = CursorUsageSource {
         #if AIPACEBAR_APP_STORE
         try StoreAccess.readCursorToken()
@@ -41,6 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        do {
+            try store.prepare(nativeLoginEnabled: nativeLoginRegistered)
+            try reconcileLoginPreference()
+        } catch {
+            logFailure("initializing shared settings", error)
+        }
+        schedule = store.loadSchedule()
         let saved = store.loadLayout()
         apply(saved ?? Self.defaultLayout())
         #if !AIPACEBAR_APP_STORE
@@ -179,8 +186,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         #else
         switch provider {
-        // Outside the sandbox the live limit is readable, so the snapshot is only a fallback.
+        #if AIPACEBAR_PUBLIC_PREVIEW
+        case .claude: return ClaudeUsageClient()
+        #else
+        // A local build can opt into the live API, with the snapshot as a fallback.
         case .claude: return ClaudeLiveClient()
+        #endif
         case .codex: return CodexUsageClient()
         case .cursorModels, .cursorOtherModels: return CursorUsageClient(provider: provider, source: cursorSource)
         }
@@ -225,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// - Parameter restart: true for a refresh the user asked for; see ProviderState.refresh.
     private func refreshAll(restart: Bool = false) {
+        refreshPreferences()
         publishPhoneDisplay()
         _ = reconcilePhoneSources()
         states.values.forEach { $0.refresh(restart: restart) }
@@ -313,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard pill.statusItem.menu === menu else { return }
+        refreshPreferences()
         menu.removeAllItems()
 
         #if AIPACEBAR_APP_STORE
@@ -383,8 +396,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item(language.text("Privacy Policy", "Политика конфиденциальности"), #selector(openPrivacyPolicy)))
         menu.addItem(.separator())
         #endif
-        let login = item(language.text("Launch at Login", "Запускать при входе"), #selector(toggleLoginItem))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        let loginTitle = language.text("Launch at Login", "Запускать при входе")
+        let login = ownsLoginItem
+            ? item(loginTitle, #selector(toggleLoginItem))
+            : NSMenuItem(title: loginTitle, action: nil, keyEquivalent: "")
+        if store.settings.launchAtLogin ?? nativeLoginRegistered {
+            login.state = !ownsLoginItem || SMAppService.mainApp.status == .enabled ? .on : .mixed
+        } else {
+            login.state = .off
+        }
+        if !ownsLoginItem {
+            login.toolTip = language.text("Change this setting in the main AIPacebar app.",
+                                          "Измените эту настройку в основной сборке AIPacebar.")
+        }
         menu.addItem(login)
         menu.addItem(.separator())
         menu.addItem(item(language.text("Quit", "Выход"), #selector(NSApplication.terminate(_:)), key: "q", target: NSApp))
@@ -491,30 +515,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func providerVisibilityClicked(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String, let provider = ProviderID(rawValue: raw) else { return }
         let chosen = layout.toggling(provider)
-        #if AIPACEBAR_APP_STORE
-        if liveLayout == nil { store.saveLayout(chosen) }
-        #else
-        store.saveLayout(chosen)
-        #endif
-        apply(chosen)
+        do {
+            #if AIPACEBAR_APP_STORE
+            if liveLayout == nil { try store.saveLayout(chosen) }
+            #else
+            try store.saveLayout(chosen)
+            #endif
+            apply(chosen)
+        } catch {
+            showPreferencesError(error)
+        }
     }
 
     @objc private func hourClicked(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? ScheduleMenu.HourChoice else { return }
-        schedule = choice.isStart ? schedule.replacing(startMinute: choice.minute)
-                                  : schedule.replacing(endMinute: choice.minute)
-        scheduleChanged()
+        scheduleChanged(choice.isStart ? schedule.replacing(startMinute: choice.minute)
+                                       : schedule.replacing(endMinute: choice.minute))
     }
 
     @objc private func dayClicked(_ sender: NSMenuItem) {
-        schedule = schedule.togglingWorkday(sender.tag)
-        scheduleChanged()
+        scheduleChanged(schedule.togglingWorkday(sender.tag))
     }
 
-    private func scheduleChanged() {
-        store.saveSchedule(schedule)
-        publishPhoneDisplay()
-        redrawAll()
+    private func scheduleChanged(_ newSchedule: WorkSchedule) {
+        do {
+            try store.saveSchedule(newSchedule)
+            schedule = newSchedule
+            publishPhoneDisplay()
+            redrawAll()
+        } catch {
+            showPreferencesError(error)
+        }
+    }
+
+    private func refreshPreferences() {
+        let oldLogin = store.settings.launchAtLogin
+        do {
+            try store.refresh()
+            applyPreferences()
+            if oldLogin != store.settings.launchAtLogin { try reconcileLoginPreference() }
+        } catch {
+            logFailure("refreshing shared settings", error)
+        }
+    }
+
+    private func applyPreferences() {
+        let updatedSchedule = store.loadSchedule()
+        let scheduleChanged = updatedSchedule != schedule
+        schedule = updatedSchedule
+        #if AIPACEBAR_APP_STORE
+        if liveLayout != nil { return }
+        #endif
+        if let chosenLayout = store.loadLayout(), chosenLayout != layout {
+            apply(chosenLayout)
+        } else if scheduleChanged {
+            publishPhoneDisplay()
+            redrawAll()
+        }
+    }
+
+    private func showPreferencesError(_ error: Error) {
+        logFailure("saving shared settings", error)
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = language.text("Could not save your settings", "Не удалось сохранить настройки")
+        alert.informativeText = language.text("Reopen AIPacebar and try again.",
+                                             "Откройте AIPacebar заново и повторите попытку.")
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
     }
 
     #if AIPACEBAR_APP_STORE
@@ -705,12 +773,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     #endif
 
+    private var ownsLoginItem: Bool { Bundle.main.bundleIdentifier == SharedMacSettingsFile.applicationID }
+
+    private var nativeLoginRegistered: Bool {
+        guard ownsLoginItem else { return false }
+        let status = SMAppService.mainApp.status
+        return status == .enabled || status == .requiresApproval
+    }
+
+    private func reconcileLoginPreference() throws {
+        guard ownsLoginItem, let desired = store.settings.launchAtLogin else { return }
+        if desired, !nativeLoginRegistered {
+            try SMAppService.mainApp.register()
+        } else if !desired, nativeLoginRegistered {
+            try SMAppService.mainApp.unregister()
+        }
+    }
+
     @objc private func toggleLoginItem() {
+        guard ownsLoginItem else { return }
+        let previous = store.settings.launchAtLogin ?? nativeLoginRegistered
         do {
-            if SMAppService.mainApp.status == .enabled {
-                try SMAppService.mainApp.unregister()
-            } else {
-                try SMAppService.mainApp.register()
+            try store.saveLaunchAtLogin(!previous)
+            do {
+                try reconcileLoginPreference()
+            } catch {
+                try? store.saveLaunchAtLogin(previous)
+                throw error
             }
         } catch {
             logFailure("login item toggle failed", error)

@@ -37,10 +37,13 @@ public struct PacePillView: View {
     private let highContrastBands: Bool
     private let usesPercentages: Bool
     private let colorByPace: Bool
+    private let marksInBorder: Bool
+    private let markerOutset: CGFloat
 
     public init(brand: Brand, pace: PacePill?, height: CGFloat = 30, monochrome: Bool = false,
                 stale: Bool = false, badge: Text? = nil, highContrastBands: Bool = false,
-                usesPercentages: Bool = false, colorByPace: Bool = false) {
+                usesPercentages: Bool = false, colorByPace: Bool = false, marksInBorder: Bool = false,
+                markerOutset: CGFloat = PacePillView.usageMarkerOutset) {
         self.brand = brand
         self.pace = pace
         self.height = height
@@ -50,6 +53,8 @@ public struct PacePillView: View {
         self.highContrastBands = highContrastBands
         self.usesPercentages = usesPercentages
         self.colorByPace = colorByPace
+        self.marksInBorder = marksInBorder
+        self.markerOutset = max(Self.usageMarkerOutset, markerOutset)
     }
 
     public var body: some View {
@@ -78,14 +83,61 @@ public struct PacePillView: View {
         .padding(.leading, height * 0.15)
         .padding(.trailing, height * 0.32)
         .frame(height: height)
-        .background { bands }
+        .background {
+            bands
+                .overlay {
+                    Capsule().strokeBorder(
+                        LinearGradient(colors: outlineColors,
+                                       startPoint: .top, endPoint: .bottom),
+                        lineWidth: 1
+                    )
+                }
+                .overlay { borderMarks }
+        }
         .clipShape(Capsule())
-        .overlay {
-            Capsule().strokeBorder(
-                LinearGradient(colors: outlineColors,
-                               startPoint: .top, endPoint: .bottom),
-                lineWidth: 1
-            )
+        .padding(.top, marksInBorder ? markerOutset : 0)
+        .overlay { usageMarker }
+    }
+
+    @ViewBuilder
+    private var borderMarks: some View {
+        if marksInBorder, let pace {
+            GeometryReader { frame in
+                let size = frame.size
+                let (start, length) = contrastTrack(width: size.width, half: size.height / 2)
+                elapsedBorderTick(at: start + length * pace.elapsed, size: size)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// Reserve a lane above the text rather than making the upper stroke thicker.
+    public static let usageMarkerOutset: CGFloat = 2.5
+
+    @ViewBuilder
+    private var usageMarker: some View {
+        if marksInBorder, let pace {
+            GeometryReader { frame in
+                let (start, length) = contrastTrack(width: frame.size.width, half: height / 2)
+                let marker = UsagePointer()
+                marker.fill(monochrome ? .white : Self.tickColor)
+                    .overlay { marker.stroke(.black.opacity(0.95), style: StrokeStyle(lineWidth: 0.9, lineJoin: .round)) }
+                    .frame(width: borderTickWidth + 1, height: markerOutset + 1)
+                    .position(x: start + length * pace.used, y: (markerOutset + 1) / 2)
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private struct UsagePointer: Shape {
+        func path(in rect: CGRect) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: 0.55, y: 0.55))
+            path.addLine(to: CGPoint(x: rect.maxX - 0.55, y: 0.55))
+            path.addLine(to: CGPoint(x: rect.maxX - 2.15, y: rect.maxY - 0.55))
+            path.addLine(to: CGPoint(x: 2.15, y: rect.maxY - 0.55))
+            path.closeSubpath()
+            return path
         }
     }
 
@@ -160,11 +212,17 @@ public struct PacePillView: View {
         return Color(red: 0.06, green: 0.10, blue: 0.17)
     }
 
-    private func contrastBars(_ pace: PacePill, width: CGFloat, half: CGFloat) -> some View {
-        // Leave room for the label and the leading tick, even in a 10-point menu bar row.
+    private var borderTickWidth: CGFloat { 8.5 + (markerOutset - Self.usageMarkerOutset) * 1.7 }
+
+    private func contrastTrack(width: CGFloat, half: CGFloat) -> (start: CGFloat, length: CGFloat) {
         let start = max(12.5, half * 1.9)
-        // The end stays clear of the capsule's curve, so a mark at 100% is drawn whole.
-        let trackWidth = max(0, width - start - half * 0.9)
+        // Border marks must stay on the straight edge, even at 100%.
+        let tailInset = marksInBorder ? half + borderTickWidth / 2 + 1 : half * 0.9
+        return (start, max(0, width - start - tailInset))
+    }
+
+    private func contrastBars(_ pace: PacePill, width: CGFloat, half: CGFloat) -> some View {
+        let (start, trackWidth) = contrastTrack(width: width, half: half)
         return ZStack(alignment: .topLeading) {
             elapsedTrackBackground
                 .frame(width: width, height: half)
@@ -175,13 +233,27 @@ public struct PacePillView: View {
                 .offset(x: start)
             elapsedTrack(fraction: pace.elapsed, width: trackWidth, height: half)
                 .offset(x: start, y: half)
-            // Drawn over both halves so each mark can reach a little past the divider.
-            let reach = half * Self.tickReach
-            tick(at: start + trackWidth * pace.used, half: half)
-                .frame(height: half + reach)
-            tick(at: start + trackWidth * pace.elapsed, half: half)
-                .frame(height: half + reach)
-                .offset(y: half - reach)
+            if !marksInBorder {
+                // The inline markers reach across the divider.
+                let reach = half * Self.tickReach
+                tick(at: start + trackWidth * pace.used, half: half)
+                    .frame(height: half + reach)
+                tick(at: start + trackWidth * pace.elapsed, half: half)
+                    .frame(height: half + reach)
+                    .offset(y: half - reach)
+            }
+        }
+    }
+
+    private func elapsedBorderTick(at x: CGFloat, size: CGSize) -> some View {
+        let y = size.height * 0.75
+        let half = size.height / 2
+        let stroke = max(2, markerOutset / 2)
+        return ZStack {
+            Capsule().strokeBorder(.black.opacity(0.9), lineWidth: stroke + 0.5)
+                .mask { Rectangle().frame(width: borderTickWidth + 2, height: half).position(x: x, y: y) }
+            Capsule().strokeBorder(monochrome ? .white : Self.tickColor, lineWidth: stroke)
+                .mask { Rectangle().frame(width: borderTickWidth, height: half).position(x: x, y: y) }
         }
     }
 

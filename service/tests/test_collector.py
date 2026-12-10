@@ -76,6 +76,7 @@ def test_claude_wrap_preserves_previous_setting(tmp_path, monkeypatch):
 def test_claude_retains_timestamp_when_codex_fails(tmp_path, monkeypatch):
     snapshot = tmp_path / "claude.json"
     monkeypatch.setattr(collector, "SNAPSHOT", snapshot)
+    monkeypatch.setattr(collector, "CLAUDE_POLL", tmp_path / "poll.json")
     now = time.time()
     week = {"used_percentage": 37, "resets_at": now + 300}
     reading = collector.claude_sample({"rate_limits": {"seven_day": week}}, now - 60)
@@ -90,12 +91,55 @@ def test_claude_retains_timestamp_when_codex_fails(tmp_path, monkeypatch):
     def offline(_executable, _codex_home):
         raise collector.CollectorError("Codex unavailable")
 
+    def usage_offline(*_args):
+        raise collector.CollectorError("Claude usage API unavailable")
+
     monkeypatch.setattr(collector, "cloud", publish)
     monkeypatch.setattr(collector, "read_codex", offline)
+    monkeypatch.setattr(collector, "claude_live_reading", usage_offline)
     assert collector.run({"writer_key": "test", "codex": "missing"}) == 1
     assert calls == [("PUT", "snapshot", "test", reading)]
     assert collector.claude_sample({"rate_limits": {}}, now) is None
     assert collector.claude_sample({"rate_limits": {"seven_day": week}}, now + 301) is None
+
+
+def test_claude_polls_without_status_line_and_reuses_fresh_response(tmp_path, monkeypatch):
+    monkeypatch.setattr(collector, "SNAPSHOT", tmp_path / "not-present.json")
+    monkeypatch.setattr(collector, "CLAUDE_POLL", tmp_path / "poll.json")
+    now = time.time()
+    observed = collector.claude_api_sample({
+        "limits": [{"kind": "weekly_all", "percent": 56, "percent_precise": 55.6,
+                    "resets_at": collector.stamp(now + 1000)}],
+        "seven_day": {"utilization": 60, "resets_at": collector.stamp(now + 1000)},
+    }, now)
+    assert observed["used_percent"] == 55.6
+    calls = []
+
+    def fetch(*args):
+        calls.append(args)
+        return observed
+
+    monkeypatch.setattr(collector, "claude_live_reading", fetch)
+    assert collector.claude_reading(tmp_path, None) == observed
+    assert collector.claude_reading(tmp_path, None) == observed
+    assert calls == [(tmp_path, None)]
+
+
+def test_expired_claude_token_is_refetched_after_native_refresh(tmp_path, monkeypatch):
+    credentials = tmp_path / ".credentials.json"
+    def save(token, expires):
+        collector.atomic_json(credentials, {"claudeAiOauth": {"accessToken": token, "expiresAt": expires}})
+
+    save("expired", 1)
+    calls = []
+    def refresh(executable, directory):
+        calls.append((executable, directory))
+        save("renewed", time.time() * 1000 + 5000)
+
+    monkeypatch.setattr(collector, "refresh_claude_login", refresh)
+    monkeypatch.setattr(collector, "fetch_claude_usage", lambda token: token)
+    assert collector.claude_live_reading(tmp_path, "/path/to/claude") == "renewed"
+    assert calls == [("/path/to/claude", tmp_path)]
 
 
 def test_two_user_homes_keep_independent_cloud_connections(tmp_path, monkeypatch):

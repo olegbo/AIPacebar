@@ -1,5 +1,6 @@
 import Foundation
 
+#if !AIPACEBAR_PUBLIC_PREVIEW
 /// Claude Code's OAuth sign-in, as stored in the Keychain item "Claude Code-credentials".
 public struct OAuthCredentials: Equatable, Sendable {
     public let accessToken: String
@@ -264,6 +265,7 @@ private struct Lenient<Value: Decodable>: Decodable {
         value = try? Value(from: decoder)
     }
 }
+#endif
 
 /// A fetch that failed but has older numbers to offer: the caller shows `window` only if it is
 /// newer than what is on screen, and reports `cause` either way.
@@ -277,7 +279,8 @@ public struct FallbackWindow: Error {
     }
 }
 
-/// Claude for the GitHub edition: the live API first, the status line snapshot when the API is
+#if !AIPACEBAR_PUBLIC_PREVIEW
+/// Claude for local builds: the live API first, the status line snapshot when the API is
 /// unavailable (no sign-in, expired token, offline). The snapshot carries its own date, so an
 /// old one is shown as outdated rather than as current. It comes as a `FallbackWindow`, so a
 /// single failed request can't replace newer API numbers with it or hide why the API failed.
@@ -302,3 +305,4 @@ public struct ClaudeLiveClient: UsageProvider {
         }
     }
 }
+#endif

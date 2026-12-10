@@ -4,6 +4,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 export APP_VERSION="${APP_VERSION:-1.0}"
+# Public packages use the snapshot-only Claude integration. The local build
+# keeps the optional live integration documented for builds from source.
+export APP_PUBLIC_PREVIEW=1
 app=build/AIPacebar.app
 out=build/release
 preview_suffix=-preview

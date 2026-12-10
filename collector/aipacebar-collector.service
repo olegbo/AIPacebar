@@ -5,5 +5,5 @@ Description=AIPacebar weekly limit collector
 Type=oneshot
 EnvironmentFile=-%h/.config/aipacebar/systemd.env
 ExecStart=%h/.local/bin/aipacebar-collector run
-TimeoutStartSec=60
+TimeoutStartSec=95
 UMask=0077
