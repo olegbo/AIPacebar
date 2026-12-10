@@ -1,0 +1,33 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Date: Thu, 10 Dec 2026 17:48:18 +0000
+Description: AIPacebar collector for Ubuntu and Debian
+Label: AIPacebar
+Origin: AIPacebar
+MD5Sum:
+ b37402acfab760eee20fd4f7968dcbe4              839 Packages
+ cf23f25237b63af3985b8ca184939502              571 Packages.gz
+SHA1:
+ 29308466a992c5a7a6884b89abba4a3e99b8c660              839 Packages
+ e53d7966ccaf0f5e8c9c0a17cd9fa2526b35ac4c              571 Packages.gz
+SHA256:
+ d741a5e096ce1a71ee2a559169a1a0a216c1ecc273f2421939d1e10cf73b1d30              839 Packages
+ e1c24a2c86603bc82234648c92fd012db1a1687ad55504d65647c489af7a3d07              571 Packages.gz
+SHA512:
+ a3f62fc00d2407d81baba3d8c5f947780f4d1e8d65b71a1a5a22d1ab122a85c8f7d34db35ce65542a1cd607ed845c3beaefaa7189ac92f4920a265c5e8743e4c              839 Packages
+ c0f7639647a338a5d386161a4f41a7450da77da157c33993c743ce51673080ae50b138e6586a6e6e2928d5b6c2feeef8c13fc8b3f008d6e557fd9f2a7c3f4108              571 Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iQHPBAEBCAA5FiEE6FNyyjo9Eds1eEZNUxOn5Si0qJAFAmsa5fMbFIAAAAAABAAO
+bWFudTIsMi41KzEuMTIsMCwzAAoJEFMTp+UotKiQQCML/jBLRBuprJFA6dJV/G90
+rUAoV9VSZrjh5Ycu6OxxFPH7fzdokZbmbPxCC1PTU6fkOJaTJ9BWx7w7BoNjRZAv
+ennRb9OUNLm+hSur/IxGv5bpqo5XTSqkpK2okhlFgYLrf1IVfxo25+6Hv8VTPH0/
+whLW6K2ZVEv0vNAbBhzDyKB3MkmsRgTV4150xHhc0DerlfLgnQCuTDv+U/hLF3RS
+dYhDqceYEIiWAqOLEl/UM+Ok3b0JEv9ZtxHc3+8J+CSxRgIG305IuDcKnaOxUGfx
+zgS8Utmbi7El8GintvUAp9sGm3CyiqZqgoEmDR6Mkqwf8PdaMNMjtp9QJAeiP0xR
+EhBoIERUJSkeSn3rHMwe8ntUeYu/RW8e/0KoLlYoF48ZgWk0W4TUdgfD4/YqsV8F
+ZSumSzJ0CMNyGgc9fmIzLRyxXjhSDHGbE7LxVhWJqYihiGzR3guCZooFH21VoCFH
+i5NC19q8szzg8t/5zlVEr/ALICQjos8n7+48rz9v3z/mBQ==
+=MptQ
+-----END PGP SIGNATURE-----

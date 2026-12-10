@@ -1,0 +1,18 @@
+Package: aipacebar-collector
+Architecture: all
+Version: 1.0.1
+Priority: optional
+Section: utils
+Maintainer: AIPacebar <apt@aipacebar.olegb.dev>
+Depends: python3 (>= 3.10), ca-certificates
+Recommends: systemd
+Filename: pool/aipacebar-collector_1.0.1_all.deb
+Size: 10412
+MD5sum: 40df5d771b37b18fde5ddc2c7eb80cd1
+SHA1: b8fba06b69a069c77ea042b3c6e0a6e1823f338a
+SHA256: 984c0f7073269d4634eef644775cd9afd0a615f92a1421c4e2327f81ee1362e2
+SHA512: 0f4a64aff029e92fe72cff3a1833affcff2f0dd33f87a6eec92254eafd1cd2d64e8405e49722848bdceed768c3fe1f4c99a702ec6bc0979db861134d00bdeaf2
+Homepage: https://github.com/olegbo/AIPacebar
+Description: Background Claude Code and Codex limit collector for AIPacebar
+ Polls weekly usage and syncs limit readings to the AIPacebar iPhone app.
+ Each user explicitly sets up their own credentials and systemd user timer.
