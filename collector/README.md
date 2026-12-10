@@ -9,10 +9,11 @@
 Добавьте репозиторий с отдельным ключом подписи. Отпечаток ключа AIPacebar — `E853 72CA 3A3D 11DB 3578 464D 5313 A7E5 28B4 A890`.
 
 ```sh
-sudo apt install curl gnupg
+sudo apt install ca-certificates curl gnupg
 keyfile="$(mktemp)"
 curl -fsSL https://olegbo.github.io/AIPacebar/aipacebar-archive-keyring.asc -o "$keyfile" &&
-  fingerprint="$(gpg --batch --show-keys --with-colons "$keyfile" | awk -F: '$1 == "fpr" { print $10; exit }')" &&
+  fingerprint="$(gpg --batch --show-keys --with-colons "$keyfile" |
+    awk -F: '$1 == "pub" { primary=1; next } $1 == "fpr" && primary { print $10; primary=0 }')" &&
   test "$fingerprint" = E85372CA3A3D11DB3578464D5313A7E528B4A890 &&
   sudo install -d -m 0755 /etc/apt/keyrings &&
   sudo install -m 0644 "$keyfile" /etc/apt/keyrings/aipacebar.asc &&
