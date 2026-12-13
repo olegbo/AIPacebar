@@ -9,6 +9,9 @@ struct PhoneApp: App {
 @MainActor
 struct SetupView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
+    @Environment(\.calendar) private var calendar
+    @Environment(\.timeZone) private var timeZone
     @State private var readerKey = ""
     @State private var sourceName = ""
     @State private var connections = PhoneSync.connections
@@ -160,26 +163,49 @@ struct SetupView: View {
     }
 
     private func limits(_ snapshot: Readings) -> some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        let resets = visibleProviders.compactMap { snapshot[$0]?.resetAt }
+        return TimelineView(ResetTimeline(resets: resets)) { context in
             VStack(spacing: 8) {
                 if visibleProviders.isEmpty {
                     Text("No providers selected").foregroundStyle(.secondary)
                 }
                 ForEach(visibleProviders, id: \.self) { source in
                     let reading = snapshot[source]
-                    PhonePill(source: source, reading: reading, date: context.date,
-                              display: snapshot.display?.settings, height: 42, demo: demoMode)
-                    if let reading, reading.resetAt <= context.date {
-                        Text("Waiting for the next reading after reset").font(.caption).foregroundStyle(.secondary)
-                    } else if let reading, reading.staleAt <= context.date {
-                        Text("Reading is out of date").font(.caption).foregroundStyle(.secondary)
-                    } else if reading == nil {
-                        Text("No reading yet").font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        PhonePill(source: source, reading: reading, date: context.date,
+                                  display: snapshot.display?.settings, height: 42, demo: demoMode)
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let reading {
+                                resetCaption(reading.resetAt, now: context.date)
+                                if reading.resetAt <= context.date {
+                                    Text("Waiting for the next reading after reset")
+                                } else if reading.staleAt <= context.date {
+                                    Text("Reading is out of date")
+                                }
+                            } else {
+                                Text("No reading yet")
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
                     }
                 }
             }
             .padding(.vertical, 4)
         }
+    }
+
+    private func resetCaption(_ reset: Date, now: Date) -> Text {
+        let date = formattedResetDate(reset, locale: locale, calendar: calendar, timeZone: timeZone)
+        guard reset > now else { return Text("Reset was due on \(date)") }
+
+        let seconds = (reset.timeIntervalSince(now) / 60).rounded(.up) * 60
+        let remaining = Duration.seconds(seconds).formatted(
+            .units(allowed: [.days, .hours, .minutes], width: .abbreviated, maximumUnitCount: 2)
+                .locale(locale)
+        )
+        return Text("Resets in \(remaining) (\(date))")
     }
 
     private func providerBinding(_ source: UsageSource) -> Binding<Bool> {
@@ -299,4 +325,30 @@ struct SetupView: View {
             }
         }
     }
+}
+
+private struct ResetTimeline: TimelineSchedule {
+    let resets: [Date]
+
+    func entries(from startDate: Date, mode: Mode) -> some Sequence<Date> {
+        let sortedResets = resets.sorted()
+        return sequence(first: startDate) { date in
+            let nextMinute = date.addingTimeInterval(60)
+            return sortedResets.first { date < $0 && $0 < nextMinute } ?? nextMinute
+        }
+    }
+}
+
+private func formattedResetDate(_ reset: Date, locale: Locale, calendar: Calendar, timeZone: TimeZone) -> String {
+    let format = Date.FormatStyle(date: .abbreviated, time: .shortened,
+                                  locale: locale, calendar: calendar, timeZone: timeZone)
+    let resetOffset = timeZone.secondsFromGMT(for: reset)
+    let hasRepeatedTime = [-86_400.0, 86_400.0].contains { interval in
+        let otherOffset = timeZone.secondsFromGMT(for: reset.addingTimeInterval(interval))
+        guard otherOffset != resetOffset else { return false }
+        // Shifting by the difference preserves the local clock time if the other offset is in effect.
+        let otherDate = reset.addingTimeInterval(Double(resetOffset - otherOffset))
+        return timeZone.secondsFromGMT(for: otherDate) == otherOffset
+    }
+    return reset.formatted(hasRepeatedTime ? format.timeZone(.localizedGMT(.short)) : format)
 }

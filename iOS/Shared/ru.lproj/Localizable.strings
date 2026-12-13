@@ -55,6 +55,8 @@
 "Cancel" = "Отмена";
 "Source 1" = "Источник 1";
 "Source %lld" = "Источник %lld";
+"Resets in %@ (%@)" = "Сброс через %1$@ (%2$@)";
+"Reset was due on %@" = "Сброс ожидался %@";
 "Waiting for the next reading after reset" = "Ждём замер после сброса лимита";
 "Reading is out of date" = "Замер устарел";
 "Source access was revoked. Reconnect it with a new code." = "Доступ отозван. Переподключите источник с новым кодом.";
