@@ -29,8 +29,13 @@ public struct PacePill: Equatable, Sendable {
     public var usedUnits: String { Self.units(used) }
     public var elapsedUnits: String { Self.units(elapsed) }
     public var label: String { "\(usedUnits) vs \(elapsedUnits)/\(Self.days)" }
-    public var percentLabel: String { "\(Int((used * 100).rounded()))% vs \(Int((elapsed * 100).rounded()))%" }
+    public var percentLabel: String { "\(Self.percent(used))% vs \(Self.percent(elapsed))%" }
     public var status: Status { Self.status(used: used, elapsed: elapsed) }
+
+    static func displayedFraction(_ fraction: Double, asPercent: Bool) -> Double {
+        let full = asPercent ? percent(fraction) == 100 : unitTenths(fraction) == days * 10
+        return full ? 1 : fraction
+    }
 
     static func status(used: Double, elapsed: Double) -> Status {
         let difference = used - elapsed
@@ -39,7 +44,15 @@ public struct PacePill: Equatable, Sendable {
     }
 
     private static func units(_ fraction: Double) -> String {
-        let tenths = Int((fraction * Double(days * 10)).rounded())
+        let tenths = unitTenths(fraction)
         return tenths % 10 == 0 ? "\(tenths / 10)" : "\(tenths / 10).\(tenths % 10)"
+    }
+
+    private static func unitTenths(_ fraction: Double) -> Int {
+        Int((fraction * Double(days * 10)).rounded())
+    }
+
+    private static func percent(_ fraction: Double) -> Int {
+        Int((fraction * 100).rounded())
     }
 }

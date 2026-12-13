@@ -3,7 +3,7 @@
 "No reading yet" = "Пока нет данных";
 "Reader key" = "Ключ чтения";
 "Save and refresh" = "Сохранить и обновить";
-"Add the AIPacebar rectangle below the clock on your Lock Screen." = "Добавьте прямоугольный виджет AIPacebar под часами на экране блокировки.";
+"Add an AIPacebar widget in Today View, on the Home Screen, or below the Lock Screen clock." = "Добавьте виджет AIPacebar на экран «Сегодня», на экран «Домой» или под часами на экране блокировки.";
 "Reader key was rejected" = "Сервис не принял ключ чтения";
 "Could not reach the AIPacebar service" = "Нет связи с сервисом AIPacebar";
 "Out of date" = "Данные устарели";
@@ -46,7 +46,7 @@
 "Sources" = "Источники";
 "Use a code from AIPacebar on your Mac or from the Ubuntu collector. A new code can also reconnect an existing source." = "Возьмите код в AIPacebar на Mac или в сборщике Ubuntu. Новым кодом можно переподключить уже добавленный источник.";
 "Widget source" = "Источник для виджета";
-"Lock Screen widget" = "Виджет на экране блокировки";
+"Widget sources" = "Источники для виджетов";
 "Choose up to two sources to show together." = "Выберите до двух источников. Виджет покажет их одновременно.";
 "Choose sources in AIPacebar" = "Выберите источники в AIPacebar";
 "%@. Reading is out of date." = "%@. Замер устарел.";

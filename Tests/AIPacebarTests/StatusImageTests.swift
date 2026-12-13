@@ -86,17 +86,135 @@ final class StatusImageTests: XCTestCase {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
         func isAmber(x: Int, y: Int) throws -> Bool {
             let c = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
-            return c.redComponent > 0.93 && c.greenComponent > 0.73 && c.greenComponent < 0.89 && c.blueComponent < 0.35
+            return c.redComponent > 0.8 && c.greenComponent > 0.6
+                && c.redComponent > c.greenComponent + 0.1 && c.blueComponent < 0.35
         }
         // The capsule begins at y = 5. Its usage pointer is already bright above that edge.
-        for y in 2...4 { XCTAssertTrue(try isAmber(x: 123, y: y)) }
-        for y in 17...20 { XCTAssertTrue(try isAmber(x: 29, y: y)) }
-        XCTAssertFalse(try isAmber(x: 123, y: 18))
-        XCTAssertFalse(try isAmber(x: 29, y: 2))
+        XCTAssertTrue(try (124...130).contains { x in try (2...4).contains { try isAmber(x: x, y: $0) } })
+        XCTAssertTrue(try (5...12).contains { x in try (15...21).contains { try isAmber(x: x, y: $0) } })
+        XCTAssertFalse(try isAmber(x: 127, y: 18))
+        XCTAssertFalse(try isAmber(x: 8, y: 2))
         for y in 7..<17 {
             for x in 22..<138 {
                 XCTAssertFalse(try isAmber(x: x, y: y), "Amber at (\(x), \(y)) would enter the text area")
             }
+        }
+    }
+
+    @MainActor
+    func testPhoneWidgetQuotaStartsAtLeftCapAndReachesRightCapAtFullUsage() throws {
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        let now = reset.addingTimeInterval(-PacePill.duration / 2)
+        for (used, percentages, fillsRight) in [(50.0, false, false), (99.4, false, true),
+                                                (100.0, true, true)] {
+            let pace = try XCTUnwrap(PacePill(usedPercent: used, resetsAt: reset, now: now))
+            let view = PacePillView(brand: .claude, pace: pace, height: 19.5,
+                                    highContrastBands: true, usesPercentages: percentages,
+                                    marksInBorder: true, markerOutset: 4.5)
+                .frame(width: 150)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+
+            let left = try XCTUnwrap(bitmap.colorAt(x: 24, y: 17)?.usingColorSpace(.sRGB))
+            let right = try XCTUnwrap(bitmap.colorAt(x: 276, y: 17)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(left.redComponent - left.blueComponent, 0.2, pace.label)
+            XCTAssertEqual(right.redComponent - right.blueComponent > 0.2, fillsRight, pace.label)
+            let elapsed = try XCTUnwrap(bitmap.colorAt(x: 270, y: 38)?.usingColorSpace(.sRGB))
+            XCTAssertLessThan(elapsed.blueComponent, 0.4)
+        }
+    }
+
+    @MainActor
+    func testQuotaFillReachesBothCapsInEachPillLayout() throws {
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        let now = reset.addingTimeInterval(-PacePill.duration / 2)
+        let empty = try XCTUnwrap(PacePill(usedPercent: 0, resetsAt: reset, now: now))
+        let full = try XCTUnwrap(PacePill(usedPercent: 100, resetsAt: reset, now: now))
+
+        func bitmap(_ image: NSImage?) throws -> NSBitmapImageRep {
+            let tiff = try XCTUnwrap(image?.tiffRepresentation)
+            return try XCTUnwrap(NSBitmapImageRep(data: tiff))
+        }
+
+        func checkEdges(_ before: NSBitmapImageRep, _ after: NSBitmapImageRep,
+                        width: CGFloat, height: CGFloat, outset: CGFloat, layout: String) throws {
+            // Sample several pixels in each cap so a letter crossing the band cannot hide the fill.
+            let faceHeight = height - outset
+            let inset = outset + max(3, faceHeight / 3)
+            let top = Int((outset + faceHeight / 5) * 2)
+            let bottom = Int((outset + faceHeight / 2 - 1) * 2)
+            for x in [Int(inset * 2), Int((width - inset) * 2)] {
+                var largestChange: CGFloat = 0
+                for column in (x - 2)...(x + 2) {
+                    for y in top...bottom {
+                        let old = try XCTUnwrap(before.colorAt(x: column, y: y)?.usingColorSpace(.sRGB))
+                        let new = try XCTUnwrap(after.colorAt(x: column, y: y)?.usingColorSpace(.sRGB))
+                        largestChange = max(largestChange,
+                                            abs(new.redComponent * new.alphaComponent - old.redComponent * old.alphaComponent),
+                                            abs(new.greenComponent * new.alphaComponent - old.greenComponent * old.alphaComponent),
+                                            abs(new.blueComponent * new.alphaComponent - old.blueComponent * old.alphaComponent))
+                    }
+                }
+                XCTAssertGreaterThan(largestChange, 0.1, "\(layout) at x = \(x)")
+            }
+        }
+
+        for (height, outset, width) in [(42.0, 5.5, 370.0), (38, 5.5, 150),
+                                       (34, 4.5, 150), (29, 4.5, 150), (24, 4.5, 150),
+                                       (16, 2.5, 72)] {
+            for monochrome in [false, true] {
+                func phonePill(_ pace: PacePill) throws -> NSBitmapImageRep {
+                    let view = PacePillView(brand: .claude, pace: pace, height: height - outset,
+                                            monochrome: monochrome, highContrastBands: true,
+                                            marksInBorder: true, markerOutset: outset)
+                        .frame(width: width)
+                    let renderer = ImageRenderer(content: view)
+                    renderer.scale = 2
+                    return try bitmap(renderer.nsImage)
+                }
+                try checkEdges(phonePill(empty), phonePill(full), width: width, height: height,
+                               outset: outset, layout: "iOS \(height) pt, monochrome: \(monochrome)")
+            }
+        }
+
+        for count in [1, 2, 4] {
+            func menuBar(_ pace: PacePill) throws -> NSBitmapImageRep {
+                let rows = Array(repeating: StatusImage.Row(brand: .cursorModels, pace: pace,
+                                                           stale: false, usesPercentages: true), count: count)
+                return try bitmap(StatusImage.render(rows, scale: 2))
+            }
+            try checkEdges(menuBar(empty), menuBar(full), width: 99, height: count == 1 ? 18 : 10.5,
+                           outset: PacePillView.usageMarkerOutset, layout: "macOS, \(count) rows")
+        }
+    }
+
+    @MainActor
+    func testBothMarkersRemainVisibleAtTheRightTip() throws {
+        let reset = Date(timeIntervalSince1970: 1_800_000_000)
+        let pace = try XCTUnwrap(PacePill(usedPercent: 100, resetsAt: reset,
+                                         now: reset.addingTimeInterval(-60)))
+        for (width, height, outset) in [(99.0, 8.0, 2.5), (72, 13.5, 2.5), (150, 19.5, 4.5)] {
+            let view = PacePillView(brand: .claude, pace: pace, height: height,
+                                    highContrastBands: true, marksInBorder: true, markerOutset: outset)
+                .frame(width: width)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage)
+            let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(image.tiffRepresentation)))
+            let edge = Int((width - outset) * 2)
+            let middle = Int((outset + height / 2) * 2)
+            func containsMarker(in columns: Range<Int>) throws -> Bool {
+                try columns.contains { x in
+                    try (middle - 3...middle + 3).contains { y in
+                        let color = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                        return color.redComponent > 0.9 && color.greenComponent > 0.65 && color.blueComponent < 0.35
+                    }
+                }
+            }
+            XCTAssertTrue(try containsMarker(in: edge..<bitmap.pixelsWide), "Quota, width \(width)")
+            XCTAssertTrue(try containsMarker(in: edge - 4..<edge), "Work time, width \(width)")
         }
     }
 

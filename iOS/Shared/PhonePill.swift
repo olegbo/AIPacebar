@@ -18,9 +18,16 @@ struct PhonePill: View {
             return PacePill(usedPercent: reading.usedPercent, resetsAt: reading.resetAt, now: date)
         }
         let stale = !demo && pace != nil && (reading.map { date >= $0.staleAt } ?? false)
+        // Fit the pointer within the original row budget, including on the lock screen.
+        let markerOutset: CGFloat = switch height {
+        case ...16: PacePillView.usageMarkerOutset
+        case 38...: 5.5
+        default: 4.5
+        }
         PacePillView(brand: source == .claude ? .claude : .codex, pace: pace,
-                     height: height, monochrome: monochrome, stale: stale,
-                     badge: demo && showDemoBadge ? Text("Demo") : nil, highContrastBands: true)
+                     height: height - markerOutset, monochrome: monochrome, stale: stale,
+                     badge: demo && showDemoBadge ? Text("Demo") : nil, highContrastBands: true,
+                     marksInBorder: true, markerOutset: markerOutset)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(demo ? Text("\(source.title), demo data") : Text(source.title))
             .accessibilityValue(accessibleValue(pace, stale: stale))

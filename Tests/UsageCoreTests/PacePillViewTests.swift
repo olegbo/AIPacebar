@@ -34,4 +34,29 @@ final class PacePillViewTests: XCTestCase {
         XCTAssertEqual(PacePillView.tickWidth(half: 4), 3)
         XCTAssertGreaterThan(PacePillView.tickWidth(half: 14.5), 5)
     }
+
+    func testContourFollowsTheCapsAndStraightEdgeAtMockupValues() {
+        let samples: [(units: Double, degrees: Double)] = [
+            (0, -90), (0.1, -76), (0.3, -47), (3.5, 0),
+            (6.5, 19), (6.7, 47), (6.9, 76), (7, 90),
+        ]
+        var previousX = -1.0
+        for sample in samples {
+            let pose = PacePillView.contour(at: sample.units / 7, width: 341, height: 42)
+            XCTAssertEqual(pose.angle * 180 / .pi, sample.degrees, accuracy: 0.5)
+            XCTAssertGreaterThan(pose.point.x, previousX)
+            previousX = pose.point.x
+        }
+        let left = PacePillView.contour(at: 0, width: 341, height: 42)
+        let right = PacePillView.contour(at: 1, width: 341, height: 42)
+        XCTAssertEqual(left.point, CGPoint(x: 0, y: 21))
+        XCTAssertEqual(right.point.x, 341, accuracy: 0.000_001)
+        XCTAssertEqual(right.point.y, 21, accuracy: 0.000_001)
+    }
+
+    func testMarkerAndFillUseTheRoundedMaximumFromTheLabel() {
+        XCTAssertEqual(PacePill.displayedFraction(0.994, asPercent: false), 1)
+        XCTAssertEqual(PacePill.displayedFraction(0.994, asPercent: true), 0.994)
+        XCTAssertEqual(PacePill.displayedFraction(0.996, asPercent: true), 1)
+    }
 }

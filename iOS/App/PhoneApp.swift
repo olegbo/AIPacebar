@@ -94,7 +94,7 @@ struct SetupView: View {
                                       && !widgetSources.contains(connection.id))
                         }
                     } header: {
-                        Text("Lock Screen widget")
+                        Text("Widget sources")
                     } footer: {
                         Text("Choose up to two sources to show together.")
                     }
@@ -116,7 +116,7 @@ struct SetupView: View {
                         Task { await refresh() }
                     }
                     .disabled(saving)
-                    Text("Add the AIPacebar rectangle below the clock on your Lock Screen.")
+                    Text("Add an AIPacebar widget in Today View, on the Home Screen, or below the Lock Screen clock.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -126,8 +126,12 @@ struct SetupView: View {
                 TextField("Source name", text: $editedName)
                 Button("Save") {
                     if let editing {
-                        do { try PhoneSync.rename(editing.id, editedName) }
-                        catch { status = "Could not rename this source" }
+                        do {
+                            try PhoneSync.rename(editing.id, editedName)
+                            if widgetSources.contains(editing.id) { reloadWidget() }
+                        } catch {
+                            status = "Could not rename this source"
+                        }
                     }
                     editing = nil
                     reloadConnections()

@@ -61,86 +61,68 @@ struct LimitsWidgetView: View {
     @Environment(\.widgetFamily) private var family
     let entry: Entry
 
+    private var usesCompactLayout: Bool { family == .accessoryRectangular && entry.sources.count > 1 }
+
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: usesCompactLayout ? 2 : 4) {
             if entry.providers.isEmpty {
                 Label("No providers selected", systemImage: "chart.bar.xaxis")
                     .font(.caption2)
             } else if entry.sources.isEmpty {
                 Label("Choose sources in AIPacebar", systemImage: "checklist")
                     .font(.caption2)
-            } else if entry.sources.count == 1, let source = entry.sources.first {
-                ForEach(entry.providers, id: \.self) { provider in
-                    PhonePill(source: provider, reading: source.readings[provider], date: entry.date,
-                              display: source.readings.display?.settings,
-                              height: family == .systemSmall ? 38 : 29,
-                              monochrome: renderingMode != .fullColor, demo: entry.demo, showDemoBadge: true)
-                }
             } else {
                 ForEach(entry.sources) { source in
-                    VStack(alignment: .leading, spacing: 1) {
-                        sourceTitle(source)
-                            .font(.system(size: family == .systemSmall ? 12 : 10, weight: .semibold))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        HStack(spacing: 4) {
-                            ForEach(entry.providers, id: \.self) { provider in
-                                compactLimit(source, provider)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    pillGroup(source)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.horizontal, family == .systemSmall ? 11 : 1)
+        .padding(.horizontal, family == .accessoryRectangular ? 1 : 11)
         .containerBackground(for: .widget) {
-            if family == .systemSmall {
+            if family == .accessoryRectangular {
+                Color.clear
+            } else {
                 LinearGradient(colors: [Color(red: 0.22, green: 0.23, blue: 0.36),
                                         Color(red: 0.08, green: 0.09, blue: 0.17)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-            } else {
-                Color.clear
+            }
+        }
+    }
+
+    private func pillGroup(_ source: WidgetSourceSnapshot) -> some View {
+        let multipleSources = entry.sources.count > 1
+        let compact = usesCompactLayout
+        let layout = family == .systemMedium || compact
+            ? AnyLayout(HStackLayout(spacing: compact ? 4 : 8))
+            : AnyLayout(VStackLayout(spacing: multipleSources ? 2 : 4))
+        let height: CGFloat
+        switch family {
+        case .systemSmall: height = multipleSources ? 24 : 38
+        case .systemMedium: height = multipleSources ? 34 : 38
+        default: height = compact ? 16 : 29
+        }
+
+        return VStack(alignment: .leading, spacing: compact ? 1 : 2) {
+            if multipleSources {
+                sourceTitle(source)
+                    .font(.system(size: compact ? 10 : 12, weight: .bold))
+                    .foregroundStyle(family == .accessoryRectangular ? Color.primary : Color.white)
+                    .lineLimit(1)
+            }
+            layout {
+                ForEach(entry.providers, id: \.self) { provider in
+                    PhonePill(source: provider, reading: source.readings[provider], date: entry.date,
+                              display: source.readings.display?.settings, height: height,
+                              monochrome: renderingMode != .fullColor, demo: entry.demo, showDemoBadge: true)
+                        .frame(maxWidth: .infinity)
+                }
             }
         }
     }
 
     private func sourceTitle(_ source: WidgetSourceSnapshot) -> Text {
         source.name.isEmpty ? Text("Source \(source.number)") : Text(verbatim: source.name)
-    }
-
-    private func compactLimit(_ source: WidgetSourceSnapshot, _ provider: UsageSource) -> some View {
-        let reading = source.readings[provider]
-        let pace = reading.flatMap { value in
-            if let display = source.readings.display?.settings {
-                return display.pace(usedPercent: value.usedPercent, resetAt: value.resetAt, date: entry.date)
-            }
-            return PacePill(usedPercent: value.usedPercent, resetsAt: value.resetAt, now: entry.date)
-        }
-        let stale = pace != nil && (reading.map { $0.staleAt <= entry.date } ?? false)
-        return HStack(spacing: 2) {
-            Text(verbatim: provider == .claude ? "CL" : "CX")
-                .fontWeight(.bold)
-            if stale { Image(systemName: "clock").imageScale(.small) }
-            Text(verbatim: pace?.label ?? "–")
-                .monospacedDigit()
-        }
-        .font(.system(size: family == .systemSmall ? 11 : 9, weight: .medium))
-        .lineLimit(1)
-        .minimumScaleFactor(0.75)
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: family == .systemSmall ? 22 : 16)
-        .background(.primary.opacity(stale ? 0.10 : 0.18), in: Capsule())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(provider.title))
-        .accessibilityValue(compactValue(pace, stale: stale, reading: reading))
-    }
-
-    private func compactValue(_ pace: PacePill?, stale: Bool, reading: Reading?) -> Text {
-        guard let pace else { return reading == nil ? Text("No reading yet") : Text("Waiting for a new window") }
-        return stale ? Text("\(pace.label). Reading is out of date.") : Text(verbatim: pace.label)
     }
 }
 
@@ -153,7 +135,7 @@ struct LimitsWidget: Widget {
         }
         .configurationDisplayName("Claude and Codex usage")
         .description("Weekly limit usage for Claude and Codex from up to two sources.")
-        .supportedFamilies([.accessoryRectangular, .systemSmall])
+        .supportedFamilies([.accessoryRectangular, .systemSmall, .systemMedium])
         .contentMarginsDisabled()
         .pushHandler(LimitsPushHandler.self)
     }
